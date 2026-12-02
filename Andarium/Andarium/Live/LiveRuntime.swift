@@ -900,12 +900,14 @@ final class LiveRuntime: RuntimeDriver {
         let cameraMode = cameraBootMode()
         let cameraPath = cameraDirectory.map { Self.prepareCalibrationDirectory($0) }?.path
         let bootMode: UInt32 = run.mode == .recovery ? 2 : 1
-        // Root: the release's Magisk ramdisk for every normal boot of this run;
-        // the model decided it before the start and wrote it with the guest.
-        let rootBoot = run.mode == .normal && run.guest.root.startRooted && rootRelease != nil
+        // Root: the release's Magisk or KernelSU ramdisk for every normal boot of this run.
+        let selectedProvider: RootProvider? = run.mode == .normal
+            ? run.guest.root.startProvider.flatMap { rootRelease?.variant(for: $0) != nil ? $0 : nil }
+            : nil
+        let rootBootValue: UInt32 = selectedProvider?.runtimeValue ?? 0
         // The person's safe start: the run's first boot asks Android for safe mode,
         // and the runtime adds the argument to that boot alone.
-        let safeBoot = rootBoot && run.guest.root.startSafe
+        let safeBoot = selectedProvider != nil && run.guest.root.startSafe
         let memoryMiB = UInt32(run.guest.memoryMiB)
         runMemoryMiB = run.guest.memoryMiB
         let processorCount = UInt32(run.guest.cores)
@@ -962,7 +964,7 @@ final class LiveRuntime: RuntimeDriver {
                 width: width, height: height, dotsPerInch: dotsPerInch, memoryMiB: memoryMiB,
                 processorCount: processorCount, adbKeyLine: adbKeyLine, timeZone: timeZone,
                 sessionRecordPath: sessionRecordPath, hostFeatures: hostFeatures, cameraMode: cameraMode,
-                cameraPath: cameraPath, extras: extras, rootBoot: rootBoot,
+                cameraPath: cameraPath, extras: extras, rootBootValue: rootBootValue,
                 safeBoot: safeBoot, edgesValue: edgesTold?.value
             )
             stop.end()
@@ -976,7 +978,7 @@ final class LiveRuntime: RuntimeDriver {
         view: GuestMetalView, dataDiskPath: String, releasePath: String, dataGiB: UInt32, bootMode: UInt32,
         width: UInt32, height: UInt32, dotsPerInch: UInt32, memoryMiB: UInt32,
         processorCount: UInt32, adbKeyLine: String?, timeZone: String?, sessionRecordPath: String?,
-        hostFeatures: UInt32, cameraMode: UInt32, cameraPath: String?, extras: StartExtras, rootBoot: Bool,
+        hostFeatures: UInt32, cameraMode: UInt32, cameraPath: String?, extras: StartExtras, rootBootValue: UInt32,
         safeBoot: Bool, edgesValue: String?
     ) -> Int32 {
         // The text lives until the run returns, which is as long as the runtime reads the request.
@@ -1025,8 +1027,8 @@ final class LiveRuntime: RuntimeDriver {
                                 // The engine this start runs on, stated either way: the JIT
                                 // once its memory is prepared, the gadgets otherwise.
                                 request.use_jit = extras.engine.statement
-                                // The release's Magisk-patched ramdisk, or its own.
-                                request.android_root = rootBoot ? 1 : 0
+                                // Selected root provider (0 = off, 1 = Magisk, 2 = KernelSU; API 58).
+                                request.android_root = rootBootValue
                                 // The run's first boot starts in Android's safe mode (API 47).
                                 request.android_safe_mode = safeBoot ? 1 : 0
                                 // The shape of the screen's edges the run's first boot is told (API 53), or none.
@@ -1256,6 +1258,10 @@ final class LiveRuntime: RuntimeDriver {
 
     var rootApkURL: URL? { rootRelease?.apkURL(in: storage.releaseDirectory) }
 
+    func rootApkURL(for provider: RootProvider) -> URL? {
+        rootRelease?.apkURL(for: provider, in: storage.releaseDirectory)
+    }
+
     var guestShell: (any GuestShell)? { AdbGuestShell(operations: operations) }
 
     /// The records of this process's runs, where the runtime writes them.
@@ -1271,11 +1277,17 @@ final class LiveRuntime: RuntimeDriver {
     var retiredAnEarlierRun: Bool { runRecord?.retiredAnEarlierRun ?? false }
 
     func installRootApp() async throws {
-        guard let release = rootRelease else { throw CancellationError() }
+        try await installRootApp(for: .magisk)
+    }
+
+    func installRootApp(for provider: RootProvider) async throws {
+        guard let release = rootRelease, let variant = release.variant(for: provider) else {
+            throw CancellationError()
+        }
         let folder = storage.releaseDirectory
         try await operations.installReleaseApk(
-            name: (release.apkPath as NSString).lastPathComponent,
-            open: { try release.openApk(in: folder, capacity: ApkInstallOperation.chunkBytes) },
+            name: (variant.apkPath as NSString).lastPathComponent,
+            open: { try release.openApk(for: provider, in: folder, capacity: ApkInstallOperation.chunkBytes) },
             update: { _ in })
     }
 

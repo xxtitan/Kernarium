@@ -65,6 +65,7 @@ public enum RootAppStep {
     /// tries, and `clocking` how the bound is counted, which a test replaces.
     public static func run(
         shell: any GuestShell, release: RootRelease, state: RootState,
+        provider: RootProvider = .magisk,
         installing: @escaping @Sendable () async -> Void,
         install: @escaping @Sendable () async throws -> Void,
         limit: Duration = RootAppStep.limit,
@@ -72,13 +73,17 @@ public enum RootAppStep {
         sleep: @escaping @Sendable (Duration) async -> Void = MagiskAppOpening.pause,
         clocking: Clocking = .live
     ) async -> Outcome {
+        guard let variant = release.variant(for: provider) else {
+            return .failed(state)
+        }
+        let package = provider.packageName
         let attempt = Attempt(state)
         let deadline = clocking.now().advanced(by: limit)
         let outcome = await bounded(until: deadline, clocking) { () -> Outcome in
-            let presence = await MagiskApp.presence(shell: shell, limit: commandLimit)
+            let presence = await MagiskApp.presence(shell: shell, package: package, limit: commandLimit)
             if Task.isCancelled { return .failed(state) }
             let action = RootInstallRule.decide(
-                presence: presence, carriedVersionCode: release.versionCode, state: state)
+                presence: presence, carriedVersionCode: variant.versionCode, state: state, provider: provider)
             guard action == .install else {
                 switch presence {
                 case .absent: return .absentKept
@@ -86,9 +91,9 @@ public enum RootAppStep {
                 case .unknown: return .notNeeded
                 }
             }
-            let reason = RootInstallRule.reason(presence: presence, carriedVersionCode: release.versionCode)
+            let reason = RootInstallRule.reason(presence: presence, carriedVersionCode: variant.versionCode)
             var tried = state
-            tried.appInstall = .init(reason: reason, installed: false)
+            tried.setInstallRecord(.init(reason: reason, installed: false), for: provider)
             attempt.set(tried)
             await installing()
             do {
@@ -96,22 +101,22 @@ public enum RootAppStep {
             } catch {
                 return .failed(tried)
             }
-            var done = RootInstallRule.recorded(state, versionCode: release.versionCode)
-            done.appInstall = .init(reason: reason, installed: true)
+            var done = RootInstallRule.recorded(state, versionCode: variant.versionCode, for: provider)
+            done.setInstallRecord(.init(reason: reason, installed: true), for: provider)
             return .installed(done)
         }
         guard let outcome else { return .failed(attempt.state) }
-        // Opening the app is inside the same bound, up to the same deadline.
-        // It says nothing of the install it follows but whether the app was
-        // seen on the screen: an app that did not open is recorded, not failed.
         guard case .installed(var learned) = outcome, RootInstallRule.opensAppAfterInstall else { return outcome }
         var opened = false
         if clocking.now() < deadline {
             opened = await bounded(until: deadline, clocking) {
-                await MagiskAppOpening.run(shell: shell, policy: opening, sleep: sleep)
+                await MagiskAppOpening.run(shell: shell, package: package, policy: opening, sleep: sleep)
             } ?? false
         }
-        learned.appInstall?.opened = opened
+        if var record = learned.installRecord(for: provider) {
+            record.opened = opened
+            learned.setInstallRecord(record, for: provider)
+        }
         return .installed(learned)
     }
 

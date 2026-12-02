@@ -316,7 +316,7 @@ struct HomeView: View {
             if model.rootUpdateNoticeIsShown(to: release) {
                 NoticeCard(
                     symbol: RootRow.symbol, color: .orange,
-                    title: RootWords.updateTitle, text: RootWords.updateText,
+                    title: RootWords.updateTitle, text: RootWords.updateText(for: model.displayedRootProvider),
                     action: NoticeAction(
                         label: RootWords.takeSnapshot, identifier: "root-update-take-snapshot",
                         perform: { model.takeSnapshotBeforeRootedUpdate() }),
@@ -667,7 +667,7 @@ struct UnfinishedUpdateCard: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     if safeStartOffered {
-                        Text(RootWords.unfinishedSafe)
+                        Text(RootWords.unfinishedSafe(for: model.displayedRootProvider))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)

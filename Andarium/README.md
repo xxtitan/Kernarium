@@ -1426,11 +1426,12 @@ channel reads at most once
   applies at the next start. Turning it on asks first (what an app allowed in
   Magisk can do); turning it off applies at once. The row exists only where the
   release this copy carries holds root (`RootRelease`: the manifest's `root`
-  object and the files in the release's `root/`, which the
-  [Android release](../android/lineage-24/README.md) makes and
-  `stage-system-image.py` stages); without it nothing of the feature shows and a
-  start boots the release's own ramdisk. A start with root asks the runtime for
-  the release's Magisk-patched ramdisk (`android_root`, runtime API 46;
+  object and the files in `root/`, the companion `ksu/` artifact, or both, which
+  the [Android release](../android/lineage-24/README.md) tools make and
+  `stage-system-image.py` stages); when both are present, Home offers a menu of
+  `Off`, `Magisk` and `KernelSU`, and without either nothing of the feature shows
+  and a start boots the release's own ramdisk. A start with root asks the runtime
+  for the selected ramdisk (`android_root`, runtime API 46 and API 58;
   [boot selection](../darwin/device/block/README.md#boot-selection)).
   Before the boot screen ends, a start with root asks the guest whether the
   official Magisk app is there (`RootAppStep`, over the application's adb

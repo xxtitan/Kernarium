@@ -309,11 +309,11 @@ protocol RuntimeDriver: AnyObject, OldAppsSource, AndroidAppsSource {
     /// The release's own copy of the official Magisk app, which the step puts
     /// in the guest; nil with no root.
     var rootApkURL: URL? { get }
-    /// Puts the release's own copy of the Magisk app in the guest, reading it
+    func rootApkURL(for provider: RootProvider) -> URL?
+    /// Puts the release's own copy of the manager app in the guest, reading it
     /// from the file it opens without following a link (`RootRelease.openApk`).
-    /// Throws when that file is not the release's regular file or the install
-    /// fails. A driver with no root has none to put in.
     func installRootApp() async throws
+    func installRootApp(for provider: RootProvider) async throws
     /// The runtime's record of the run the last `begin` asked for, as it stands:
     /// which ramdisk the boot used (`SessionRecord.ramdisk`), how far it got
     /// and how it ended. Nil until the runtime has begun that run's session:
@@ -352,7 +352,18 @@ extension RuntimeDriver {
     /// A driver with no release to read has no root to offer.
     var rootRelease: RootRelease? { nil }
     var rootApkURL: URL? { nil }
+    func rootApkURL(for provider: RootProvider) -> URL? {
+        if provider == .magisk, let rootApkURL { return rootApkURL }
+        return rootRelease?.apkURL(for: provider, in: URL(fileURLWithPath: "/release"))
+    }
     func installRootApp() async throws { throw CancellationError() }
+    func installRootApp(for provider: RootProvider) async throws {
+        if provider == .magisk {
+            try await installRootApp()
+        } else {
+            throw CancellationError()
+        }
+    }
     var guestShell: (any GuestShell)? { nil }
     func currentSessionRecord() -> SessionRecord? { nil }
     func retireRunRecord() {}

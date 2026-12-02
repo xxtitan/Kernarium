@@ -150,7 +150,11 @@ struct BootView: View {
         // A start with root that puts the Magisk app in the guest has one more
         // step, after Startup; no other start does (`RootAppStep`).
         if model.rootAppInstalling, kind != .recovery {
-            steps.append(Step(title: RootWords.stepTitle, detail: RootWords.stepDetail, seconds: 1.0))
+            let provider = model.displayedRootProvider
+            steps.append(Step(
+                title: RootWords.stepTitle(for: provider),
+                detail: RootWords.stepDetail(for: provider),
+                seconds: 1.0))
         }
         return steps
     }

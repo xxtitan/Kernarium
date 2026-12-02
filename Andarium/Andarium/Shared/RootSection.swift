@@ -17,19 +17,23 @@ struct RootSection: View {
 
     var body: some View {
         if model.guest != nil, model.rootAvailable {
+            let provider = model.displayedRootProvider
             HomeSection(title: RootWords.sectionTitle) {
                 RootRow()
                 if model.rootAppReinstallOffered {
                     RowDivider()
                     SystemRow(
-                        symbol: "arrow.down.app.fill", title: RootWords.stepTitle, subtitle: RootWords.appAbsent,
+                        symbol: "arrow.down.app.fill",
+                        title: RootWords.stepTitle(for: provider),
+                        subtitle: RootWords.appAbsent,
                         button: SystemRowButton(
                             title: RootWords.reinstall, identifier: "home-root-reinstall",
-                            accessibilityName: RootWords.reinstallName, accessibilityHint: RootWords.reinstallHint,
-                            action: { model.reinstallMagiskApp() }))
+                            accessibilityName: RootWords.reinstallName(for: provider),
+                            accessibilityHint: RootWords.reinstallHint(for: provider),
+                            action: { model.reinstallRootApp() }))
                 }
             } footer: {
-                SectionNote(RootWords.note)
+                SectionNote(model.usesRootMenu ? RootWords.menuNote : RootWords.note)
             }
             .id("root")
         }
@@ -43,16 +47,65 @@ struct RootRow: View {
     static let symbol = "key.fill"
 
     var body: some View {
-        OptionRow(
-            title: RootWords.rowTitle, symbol: Self.symbol,
-            detail: model.rootAttention == .failedStart ? RootWords.paused : nil
-        ) {
-            Toggle(RootWords.rowTitle, isOn: Binding(
-                get: { model.rootOn },
-                set: { model.setRoot($0) }
-            ))
-            .labelsHidden()
-            .accessibilityIdentifier("home-root-switch")
+        if model.usesRootMenu {
+            Menu {
+                Toggle(isOn: Binding(
+                    get: { model.rootProvider == nil },
+                    set: { if $0 { model.selectRootProvider(nil) } })
+                ) {
+                    Text(RootWords.offChoice)
+                }
+                ForEach(model.availableRootProviders, id: \.self) { provider in
+                    Toggle(isOn: Binding(
+                        get: { model.rootProvider == provider },
+                        set: { if $0 { model.selectRootProvider(provider) } })
+                    ) {
+                        Text(verbatim: provider.displayName)
+                    }
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    IconTile(symbol: Self.symbol)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(RootWords.rowTitle)
+                            .foregroundStyle(.primary)
+                        Text(RootWords.choiceTitle(model.rootProvider))
+                            .font(.footnote)
+                            .foregroundStyle(Color.accentColor)
+                        if model.rootAttention == .failedStart {
+                            Text(RootWords.paused)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .frame(minHeight: 54)
+                .contentShape(.rect)
+            }
+            .tint(Color.primary)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(RootWords.rowTitle))
+            .accessibilityValue(Text(RootWords.choiceTitle(model.rootProvider)))
+            .accessibilityIdentifier("home-root-menu")
+        } else {
+            OptionRow(
+                title: RootWords.rowTitle, symbol: Self.symbol,
+                detail: model.rootAttention == .failedStart ? RootWords.paused : nil
+            ) {
+                Toggle(RootWords.rowTitle, isOn: Binding(
+                    get: { model.rootOn },
+                    set: { model.setRoot($0) }
+                ))
+                .labelsHidden()
+                .accessibilityIdentifier("home-root-switch")
+            }
         }
     }
 }
@@ -73,7 +126,7 @@ struct RootWarningAlert: ViewModifier {
                 .accessibilityIdentifier("home-root-warning-turn-on")
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(RootWords.warningBody.keepingTogether)
+            Text(RootWords.warningBody(for: model.displayedRootProvider).keepingTogether)
         }
     }
 }
@@ -94,7 +147,7 @@ struct RootSafeStartAlert: ViewModifier {
                 .accessibilityIdentifier("home-root-safe-start-confirm")
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(RootWords.safeStartMessage.keepingTogether)
+            Text(RootWords.safeStartMessage(for: model.displayedRootProvider).keepingTogether)
         }
     }
 }
@@ -130,7 +183,8 @@ struct RootNoticeCard: View {
                 if model.rootSafeStartOffered {
                     NoticeCard(
                         symbol: "exclamationmark.triangle.fill", color: .orange,
-                        title: RootWords.pausedTitle, text: RootWords.pausedTextSafe,
+                        title: RootWords.pausedTitle,
+                        text: RootWords.pausedTextSafe(for: model.displayedRootProvider),
                         action: safeStart, secondAction: tryAgain, thirdAction: turnOff
                     )
                     .accessibilityIdentifier("home-root-notice")
@@ -156,7 +210,8 @@ struct RootNoticeCard: View {
                 if model.rootSafeStartOffered {
                     NoticeCard(
                         symbol: "stop.circle.fill", color: .orange,
-                        title: RootWords.stoppedTitle, text: RootWords.stoppedTextSafe,
+                        title: RootWords.stoppedTitle,
+                        text: RootWords.stoppedTextSafe(for: model.displayedRootProvider),
                         action: safeStart, secondAction: without,
                         onClose: { withAnimation { model.dismissRootNotice() } }
                     )

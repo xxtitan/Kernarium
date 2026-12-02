@@ -1127,11 +1127,15 @@ final class AppModel {
     /// play on. The runtime states it; an iPad, a Mac and the Simulator have
     /// none, and Capabilities then has no Haptics row.
     var hapticsAvailable = false
-    /// The Android release this copy carries holds root (`RootRelease`): Home
-    /// shows the Root section only then, and a start boots Magisk only then.
-    /// The device application reads it from the staged release; nothing else
-    /// sets it.
-    var rootAvailable = false
+    /// Root providers carried by the staged Android release (`RootRelease`).
+    var availableRootProviders: [RootProvider] = []
+    /// Whether the staged Android release carries at least one root provider.
+    var rootAvailable: Bool {
+        get { !availableRootProviders.isEmpty }
+        set { availableRootProviders = newValue ? [.magisk] : [] }
+    }
+    /// Root provider awaiting confirmation in `RootWarningAlert`.
+    var pendingRootProvider: RootProvider?
     /// The alert that asks before root is turned on is up (`Model+Root.swift`).
     var rootWarningShowing = false
     /// The release this copy carries turns the host's safe-mode argument into
@@ -2582,11 +2586,9 @@ final class AppModel {
             bootTracker = BootTracker()
             bootStartedUnfinished = driver?.firstBootPending() ?? false
             beginLocationRun()
-            // Whether this start asks for the Magisk ramdisk. Nothing of it is
-            // saved: which ramdisk a boot used is the runtime's record of that
-            // boot (`SessionRecord.ramdisk`).
-            let rooted = guest?.bootsRooted(
-                mode: mode, releaseCarriesRoot: rootAvailable, withoutRootOnce: withoutRoot) ?? false
+            let startProvider = guest?.bootRootProvider(
+                mode: mode, availableProviders: availableRootProviders, withoutRootOnce: withoutRoot)
+            let rooted = startProvider != nil
             slowStart.begin(at: clock(), kind: kind, firstBootPending: bootStartedUnfinished, rooted: rooted)
             // The record the file holds now is not the run's: the runtime rewrites it for the run, after this.
             bootRecord = BootRecordBinding(
@@ -2600,12 +2602,12 @@ final class AppModel {
             if case let .update(from, _) = plan { bootFrom = from } else { bootFrom = nil }
             rootAppInstalling = false
             bootRun &+= 1
-            // A safe start is a start with Magisk's ramdisk, with its modules off.
+            // A safe start is a rooted start with modules off.
             let safe = rooted && safeMode
             safeBootRun = safe ? bootRun : nil
             lastStartWasSafe = safe
             if let current = guest {
-                guest?.root.startRooted = rooted
+                guest?.root.startProvider = startProvider
                 guest?.root.startSafe = safe
                 // "Start without root" is the person's answer to a stopped start.
                 if withoutRoot, current.root.attention == .stoppedStart { guest?.root.attention = nil }
@@ -2615,9 +2617,9 @@ final class AppModel {
                 // start. A start with root whose write failed begins without
                 // root (the alert says the settings were not saved).
                 if !persistNow(), begun.root.startRooted {
-                    begun.root.startRooted = false
+                    begun.root.startProvider = nil
                     begun.root.startSafe = false
-                    guest?.root.startRooted = false
+                    guest?.root.startProvider = nil
                     guest?.root.startSafe = false
                     safeBootRun = nil
                     lastStartWasSafe = false

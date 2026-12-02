@@ -3218,6 +3218,29 @@
         }
       }
     },
+    "Applies at the next start. Turn it off or switch it here." : {
+      "comment" : "Footer note under Home's Root menu when multiple root providers are offered.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次回の起動から適用されます。オフにするか切り替えるときはここで行ってください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下次启动时生效。请在此关闭或切换。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下次啟動時生效。請在此關閉或切換。"
+          }
+        }
+      }
+    },
     "Approximate location" : {
       "localizations" : {
         "ja" : {
@@ -3281,6 +3304,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "應用程式和檔案會納入iCloud備份和電腦備份。"
+          }
+        }
+      }
+    },
+    "Apps you allow in KernelSU can read and change everything in the virtual machine, including other apps’ data. Some apps don’t run on a rooted device. You can turn root off whenever the virtual machine is stopped." : {
+      "comment" : "Body of the warning alert before turning on KernelSU root access.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSUで許可したアプリは、他のアプリのデータを含め、仮想マシン内のすべてを読み取り・変更できます。root化された端末では動作しないアプリもあります。仮想マシンの停止中はいつでもrootをオフにできます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你在KernelSU中允许的应用可以读取和更改虚拟机中的所有内容，包括其他应用的数据。部分应用无法在已开启Root的设备上运行。虚拟机停止时可随时关闭Root。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你在KernelSU中允許的應用程式可以讀取和更改虛擬機器中的所有內容，包括其他應用程式的資料。部分應用程式無法在已開啟Root的裝置上執行。虛擬機器停止時可隨時關閉Root。"
           }
         }
       }
@@ -6136,6 +6182,29 @@
         }
       }
     },
+    "If a KernelSU module is the problem, start in safe mode; if root is, start once without it." : {
+      "comment" : "Text of Home's stopped root start card when KernelSU is selected and safe start is available.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSUモジュールが原因の場合はセーフモードで起動し、rootが原因の場合は一度rootなしで起動してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果是KernelSU模块导致的问题，请以安全模式启动；如果是Root导致的问题，请先无Root启动一次。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果是KernelSU模組導致的問題，請以安全模式啟動；如果是Root導致的問題，請先無Root啟動一次。"
+          }
+        }
+      }
+    },
     "If a Magisk module is the problem, start in safe mode; if root is, start once without it." : {
       "comment" : "Root card after the person stopped a start with root, where the release can start in safe mode.",
       "localizations" : {
@@ -6561,6 +6630,29 @@
         }
       }
     },
+    "Installs the official KernelSU app" : {
+      "comment" : "Subtitle of the boot step that installs the official KernelSU manager app.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "公式のKernelSUアプリをインストールします"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安装官方KernelSU应用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安裝官方KernelSU應用程式"
+          }
+        }
+      }
+    },
     "Installs the official Magisk app" : {
       "comment" : "Detail of the boot step that installs the official Magisk app.",
       "localizations" : {
@@ -6981,6 +7073,98 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "核心"
+          }
+        }
+      }
+    },
+    "KernelSU app" : {
+      "comment" : "Boot step and Home row title for the official KernelSU manager app.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSUアプリ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSU应用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSU應用程式"
+          }
+        }
+      }
+    },
+    "KernelSU app not installed" : {
+      "comment" : "Title of the alert when the official KernelSU app could not be installed.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSUアプリは未インストールです"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSU应用未安装"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSU應用程式未安裝"
+          }
+        }
+      }
+    },
+    "KernelSU modules can break this update. Take a snapshot first so you can go back." : {
+      "comment" : "Text of Home's Root is on card before an update when KernelSU is selected.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSUモジュールによってこのアップデートが破損する場合があります。元に戻せるよう先にスナップショットを作成してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSU模块可能导致此次更新失败。请先创建快照以便回退。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSU模組可能導致此次更新失敗。請先建立快照以便回退。"
+          }
+        }
+      }
+    },
+    "KernelSU modules stay off until you turn them on in the KernelSU app. Apps you installed don’t open until Android restarts." : {
+      "comment" : "Message of the safe-start confirmation alert when KernelSU is selected.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSUモジュールは、KernelSUアプリでオンにするまでオフのままになります。インストールしたアプリはAndroidを再起動するまで開きません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSU模块将保持关闭，直到你在KernelSU应用中重新开启。你安装的应用在Android重启前不会打开。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSU模組將保持關閉，直到你在KernelSU應用程式中重新開啟。你安裝的應用程式在Android重新啟動前不會打開。"
           }
         }
       }
@@ -7973,6 +8157,29 @@
         }
       }
     },
+    "No app can get root until the KernelSU app is installed. Andarium tries again at the next start." : {
+      "comment" : "Message of the alert when the official KernelSU app could not be installed.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSUアプリがインストールされるまで、どのアプリもrootを取得できません。次回の起動時に再試行します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安装KernelSU应用前，任何应用都无法获取Root权限。Andarium会在下次启动时重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安裝KernelSU應用程式前，任何應用程式都無法取得Root權限。Andarium會在下次啟動時重試。"
+          }
+        }
+      }
+    },
     "No app can get root until the Magisk app is installed. Andarium tries again at the next start." : {
       "comment" : "Text of the alert after the official Magisk app could not be put into the virtual machine.",
       "localizations" : {
@@ -8440,7 +8647,7 @@
         }
       }
     },
-    "Not now" : {
+    "Not Now" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
@@ -8462,7 +8669,7 @@
         }
       }
     },
-    "Not Now" : {
+    "Not now" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
@@ -8568,6 +8775,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "號碼或名稱"
+          }
+        }
+      }
+    },
+    "Off" : {
+      "comment" : "Menu choice on Home's Root row when root access is turned off.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オフ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關閉"
           }
         }
       }
@@ -9527,6 +9757,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重新安裝"
+          }
+        }
+      }
+    },
+    "Reinstall KernelSU app" : {
+      "comment" : "VoiceOver label for the Reinstall button beside the KernelSU app row.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSUアプリを再インストール"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新安装KernelSU应用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新安裝KernelSU應用程式"
           }
         }
       }
@@ -11230,6 +11483,29 @@
         }
       }
     },
+    "Start in safe mode tries it again with KernelSU modules turned off." : {
+      "comment" : "Extra line on Home's unfinished update card when KernelSU is selected.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セーフモードで起動すると、KernelSUモジュールをオフにして再試行します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安全模式启动会关闭KernelSU模块后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安全模式啟動會關閉KernelSU模組後重試。"
+          }
+        }
+      }
+    },
     "Start in safe mode tries it again with Magisk modules turned off." : {
       "comment" : "Sentence added to the unfinished-update card where the release can start in safe mode; the button is named in it.",
       "localizations" : {
@@ -11590,6 +11866,29 @@
         }
       }
     },
+    "Starting with root didn’t finish. Until you choose, Android starts without root. Safe mode turns off KernelSU modules." : {
+      "comment" : "Text of Home's paused root notice card when KernelSU is selected and safe start is available.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "rootでの起動が完了しませんでした。選択するまでAndroidはrootなしで起動します。セーフモードはKernelSUモジュールをオフにします。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用Root启动未完成。在你作出选择前，Android将以无Root方式启动。安全模式会关闭KernelSU模块。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用Root啟動未完成。在你作出選擇前，Android將以無Root方式啟動。安全模式會關閉KernelSU模組。"
+          }
+        }
+      }
+    },
     "Starting with root didn’t finish. Until you choose, Android starts without root. Safe mode turns off Magisk modules." : {
       "comment" : "Root card after a start with root failed, where the release can start in safe mode.",
       "localizations" : {
@@ -11609,6 +11908,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "使用Root啟動未能完成。在你做出選擇之前，Android將不使用Root啟動。安全模式會關閉Magisk模組。"
+          }
+        }
+      }
+    },
+    "Starts Android and installs the official KernelSU app" : {
+      "comment" : "VoiceOver hint for the Reinstall button beside the KernelSU app row.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Androidを起動して公式のKernelSUアプリをインストールします"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启动Android并安装官方KernelSU应用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "啟動Android並安裝官方KernelSU應用程式"
           }
         }
       }
@@ -14481,29 +14803,6 @@
         }
       }
     },
-    "Turn off" : {
-      "comment" : "The confirming button of the alert that asks before Old app compatibility is turned off for an app that is open.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "オフにする"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "关闭"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "關閉"
-          }
-        }
-      }
-    },
     "Turn Off" : {
       "comment" : "The destructive button of the alert that turns the frame rate limit off, which takes effect at once.",
       "localizations" : {
@@ -14523,6 +14822,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "關閉限制"
+          }
+        }
+      }
+    },
+    "Turn off" : {
+      "comment" : "The confirming button of the alert that asks before Old app compatibility is turned off for an app that is open.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オフにする"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關閉"
           }
         }
       }
@@ -14596,8 +14918,7 @@
         }
       }
     },
-    "Turn on" : {
-      "comment" : "The confirming button of the alert that asks before Old app compatibility is turned on for an app.",
+    "Turn On" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
@@ -14619,7 +14940,8 @@
         }
       }
     },
-    "Turn On" : {
+    "Turn on" : {
+      "comment" : "The confirming button of the alert that asks before Old app compatibility is turned on for an app.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {

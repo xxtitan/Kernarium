@@ -246,9 +246,9 @@ struct AppEntry {
             // Root is offered only by a release that holds it; with none the
             // row is not shown and a start boots the release's own ramdisk.
             runtime.rootRelease = carried?.root
-            model.rootAvailable = carried?.root != nil
+            model.availableRootProviders = carried?.root?.availableProviders ?? []
             // "Start in safe mode" is offered only where the image turns the argument on.
-            model.rootSafeModeAvailable = carried?.root != nil && carried?.bootOptions.safeMode == true
+            model.rootSafeModeAvailable = model.rootAvailable && carried?.bootOptions.safeMode == true
             runtime.bluetoothOffered = carried?.bootOptions.bluetooth == true
             // A release that names `edges` takes the screen's shape at boot: the start tells it (`AppModel.edgesToldAtBoot`).
             model.releaseTakesEdgesAtBoot = carried?.bootOptions.edges == true

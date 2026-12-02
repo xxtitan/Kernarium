@@ -38,28 +38,28 @@ public enum RootInstallRule {
     /// newer one is left alone, since Android refuses the downgrade. An absent
     /// one is put in by `policy`.
     public static func decide(
-        presence: MagiskApp.Presence, carriedVersionCode: Int, state: RootState, policy: Policy = RootInstallRule.policy
+        presence: MagiskApp.Presence, carriedVersionCode: Int, state: RootState,
+        provider: RootProvider = .magisk, policy: Policy = RootInstallRule.policy
     ) -> Action {
         switch presence {
         case .installed(let code):
-            // A newer app is left alone and counts as present: `pm install -r`
-            // refuses a downgrade, and the person's newer official app works
-            // with the daemon.
             if code != carriedVersionCode { return code < carriedVersionCode ? .install : .none }
-            return isOurs(state, carriedVersionCode: carriedVersionCode) ? .none : .install
+            return isOurs(state, carriedVersionCode: carriedVersionCode, provider: provider) ? .none : .install
         case .absent, .unknown:
             switch policy {
-            case .oncePerOnPeriod: return state.appVersionCode == nil ? .install : .none
+            case .oncePerOnPeriod: return state.versionCode(for: provider) == nil ? .install : .none
             case .everyRootedBoot: return .install
-            case .oncePerGuest: return state.appEverHandled ? .none : .install
+            case .oncePerGuest: return state.everHandled(for: provider) ? .none : .install
             }
         }
     }
 
     /// The state says the application put the app in, at the carried version
     /// or later, in this period of root being on.
-    static func isOurs(_ state: RootState, carriedVersionCode: Int) -> Bool {
-        (state.appVersionCode ?? 0) >= carriedVersionCode
+    static func isOurs(
+        _ state: RootState, carriedVersionCode: Int, provider: RootProvider = .magisk
+    ) -> Bool {
+        (state.versionCode(for: provider) ?? 0) >= carriedVersionCode
     }
 
     /// Why an install that `decide` chose is made, for the bug report.
@@ -72,11 +72,13 @@ public enum RootInstallRule {
 
     /// What the state remembers after the application put the app in at
     /// `versionCode`. An app the application only saw is not recorded.
-    public static func recorded(_ state: RootState, versionCode: Int) -> RootState {
+    public static func recorded(
+        _ state: RootState, versionCode: Int, for provider: RootProvider = .magisk
+    ) -> RootState {
         var state = state
-        state.appVersionCode = max(state.appVersionCode ?? 0, versionCode)
-        state.appEverHandled = true
-        state.appAbsentKept = false
+        state.setVersionCode(max(state.versionCode(for: provider) ?? 0, versionCode), for: provider)
+        state.setEverHandled(true, for: provider)
+        state.setAbsentKept(false, for: provider)
         return state
     }
 }

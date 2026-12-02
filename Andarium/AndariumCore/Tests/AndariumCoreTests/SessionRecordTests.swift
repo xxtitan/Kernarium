@@ -91,6 +91,7 @@ struct SessionRecordTests {
     @Test func readsWhichRamdiskTheBootUsedAndHowFarItGot() throws {
         for (word, expected) in [
             ("stock", SessionRecord.BootRamdisk.stock), ("root", .root), ("recovery", .recovery),
+            ("kernelsu", .kernelsu),
         ] {
             let read = try #require(SessionRecord(text: record(
                 "state ended\nend guest-panic\nstatus 0\npid 7\nstarted 1\nended 2\nboot unobserved\nrestarts 0\nramdisk \(word)\n")))

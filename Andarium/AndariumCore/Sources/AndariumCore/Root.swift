@@ -3,34 +3,121 @@
 import Darwin
 import Foundation
 
-/// What the Android release Andarium carries holds for root: a copy of its own
-/// ramdisk with Magisk patched in and the official Magisk app, in the release's
-/// `root/` directory. A release made before root has none, and the switch is
-/// then not offered. The runtime takes the ramdisk from the release itself and
-/// from no other file (`darwin/device/block/README.md`, "Boot selection"); the
-/// application reads here what it needs to install the app.
-public struct RootRelease: Equatable, Sendable {
-    /// Where the runtime finds the patched ramdisk, relative to the release.
-    public static let bootImage = "root/init_boot-magisk.img"
+/// Which root implementation the guest runs on normal boots.
+public enum RootProvider: String, Codable, CaseIterable, Equatable, Sendable {
+    case magisk
+    case kernelsu
 
-    /// "v31.1".
-    public var versionName: String
-    /// Magisk's own version code, 31100 for v31.1: the daemon accepts a
-    /// manager app whose code is at least its own.
-    public var versionCode: Int
-    /// The unmodified official app, relative to the release.
-    public var apkPath: String
+    public var displayName: String {
+        switch self {
+        case .magisk: return "Magisk"
+        case .kernelsu: return "KernelSU"
+        }
+    }
+
+    public var packageName: String {
+        switch self {
+        case .magisk: return "com.topjohnwu.magisk"
+        case .kernelsu: return "me.weishu.kernelsu"
+        }
+    }
+
+    public var runtimeValue: UInt32 {
+        switch self {
+        case .magisk: return 1
+        case .kernelsu: return 2
+        }
+    }
+
+    public var ramdisk: SessionRecord.BootRamdisk {
+        switch self {
+        case .magisk: return .root
+        case .kernelsu: return .kernelsu
+        }
+    }
+}
+
+/// What the Android release Andarium carries holds for root: the Magisk files
+/// under `root/`, the companion KernelSU files under `ksu/`, or both.
+public struct RootRelease: Equatable, Sendable {
+    public struct Variant: Equatable, Sendable {
+        public var versionName: String
+        public var versionCode: Int
+        public var apkPath: String
+
+        public init(versionName: String, versionCode: Int, apkPath: String) {
+            self.versionName = versionName
+            self.versionCode = versionCode
+            self.apkPath = apkPath
+        }
+    }
+
+    /// Where the runtime finds the Magisk ramdisk, relative to the release.
+    public static let bootImage = "root/init_boot-magisk.img"
+    /// Where the runtime finds the KernelSU ramdisk, relative to the release.
+    public static let ksuBootImage = "ksu/init_boot-ksu.img"
+    /// Companion KernelSU manifest path, relative to the release.
+    public static let ksuManifest = "ksu/manifest.json"
+
+    public var magisk: Variant?
+    public var kernelsu: Variant?
+
+    private var primaryVariant: Variant {
+        magisk ?? kernelsu ?? Variant(versionName: "", versionCode: 1, apkPath: "")
+    }
+
+    /// "v31.1" (primary variant, Magisk when present).
+    public var versionName: String {
+        get { primaryVariant.versionName }
+        set {
+            if magisk != nil { magisk?.versionName = newValue }
+            else if kernelsu != nil { kernelsu?.versionName = newValue }
+        }
+    }
+
+    public var versionCode: Int {
+        get { primaryVariant.versionCode }
+        set {
+            if magisk != nil { magisk?.versionCode = newValue }
+            else if kernelsu != nil { kernelsu?.versionCode = newValue }
+        }
+    }
+
+    public var apkPath: String {
+        get { primaryVariant.apkPath }
+        set {
+            if magisk != nil { magisk?.apkPath = newValue }
+            else if kernelsu != nil { kernelsu?.apkPath = newValue }
+        }
+    }
+
+    public var availableProviders: [RootProvider] {
+        var providers: [RootProvider] = []
+        if magisk != nil { providers.append(.magisk) }
+        if kernelsu != nil { providers.append(.kernelsu) }
+        return providers
+    }
+
+    public func variant(for provider: RootProvider) -> Variant? {
+        switch provider {
+        case .magisk: return magisk
+        case .kernelsu: return kernelsu
+        }
+    }
 
     public init(versionName: String, versionCode: Int, apkPath: String) {
-        self.versionName = versionName
-        self.versionCode = versionCode
-        self.apkPath = apkPath
+        self.magisk = Variant(versionName: versionName, versionCode: versionCode, apkPath: apkPath)
+        self.kernelsu = nil
+    }
+
+    public init?(magisk: Variant? = nil, kernelsu: Variant? = nil) {
+        guard magisk != nil || kernelsu != nil else { return nil }
+        self.magisk = magisk
+        self.kernelsu = kernelsu
     }
 
     /// The `root` object of a release manifest (schema 8), or nil when the
-    /// release carries none or it is not one this reader accepts: a version
-    /// that is no positive integer, a name that is no single short line, or a path that leaves the release's
-    /// `root/` directory.
+    /// release carries none or it is not one this reader accepts.
     public init?(manifest: Data) {
         guard let object = try? JSONSerialization.jsonObject(with: manifest) as? [String: Any],
             let root = object["root"] as? [String: Any],
@@ -38,11 +125,33 @@ public struct RootRelease: Equatable, Sendable {
             let name = magisk["version_name"] as? String, Self.isVersionName(name),
             let number = magisk["version_code"] as? NSNumber, Self.isVersionCode(number),
             let apk = root["apk"] as? [String: Any], let apkPath = apk["path"] as? String,
-            Self.isRootPath(apkPath),
+            Self.isSubdirectoryPath(apkPath, directory: "root"),
             let image = root["boot_image"] as? [String: Any], let imagePath = image["path"] as? String,
             imagePath == Self.bootImage
         else { return nil }
         self.init(versionName: name, versionCode: number.intValue, apkPath: apkPath)
+    }
+
+    /// Parses `ksu/manifest.json` and returns the KernelSU variant and all
+    /// required payload paths under `ksu/`.
+    static func parseKsuManifest(_ data: Data) -> (variant: Variant, files: [String])? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let ksu = object["kernelsu"] as? [String: Any],
+            let name = ksu["version_name"] as? String, isVersionName(name),
+            let number = ksu["version_code"] as? NSNumber, isVersionCode(number),
+            let apk = object["apk"] as? [String: Any], let apkPath = apk["path"] as? String,
+            isSubdirectoryPath(apkPath, directory: "ksu"),
+            let image = object["boot_image"] as? [String: Any], let imagePath = image["path"] as? String,
+            imagePath == ksuBootImage,
+            let meta = object["meta_overlayfs"] as? [String: Any], let metaPath = meta["path"] as? String,
+            isSubdirectoryPath(metaPath, directory: "ksu"),
+            let resus = object["resusfs"] as? [String: Any], let resusPath = resus["path"] as? String,
+            isSubdirectoryPath(resusPath, directory: "ksu"),
+            let susfsBin = object["ksu_susfs"] as? [String: Any], let susfsPath = susfsBin["path"] as? String,
+            isSubdirectoryPath(susfsPath, directory: "ksu")
+        else { return nil }
+        let variant = Variant(versionName: name, versionCode: number.intValue, apkPath: apkPath)
+        return (variant, [imagePath, apkPath, metaPath, resusPath, susfsPath])
     }
 
     /// One line of at most 32 bytes: the name goes into a bug report's line.
@@ -61,35 +170,83 @@ public struct RootRelease: Equatable, Sendable {
         return code >= 1 && code <= Int(Int32.max)
     }
 
-    /// A release-relative path inside `root/`, with no dot segments.
-    static func isRootPath(_ path: String) -> Bool {
-        guard path.hasPrefix("root/"), path.count > "root/".count, path.count <= 128 else { return false }
+    /// A release-relative path inside `directory/`, with no dot segments.
+    static func isSubdirectoryPath(_ path: String, directory: String) -> Bool {
+        let prefix = "\(directory)/"
+        guard path.hasPrefix(prefix), path.count > prefix.count, path.count <= 128 else { return false }
         return !path.split(separator: "/", omittingEmptySubsequences: false)
             .contains { $0.isEmpty || $0 == "." || $0 == ".." }
     }
 
-    /// The release in `folder`, when its manifest has a `root` object whose
-    /// two files are both there as regular files, each reached without a link
-    /// in its path under `folder`: a partial `root/` is no root.
+    static func isRootPath(_ path: String) -> Bool {
+        isSubdirectoryPath(path, directory: "root")
+    }
+
+    /// Reads the Magisk and/or KernelSU root payloads carried in `folder`.
+    /// If `manifest` declares a `root` object, both of its `root/` files must
+    /// be regular files without links; if `folder` has a `ksu/` directory, its
+    /// `ksu/manifest.json` and all five declared files must be regular files.
     public static func carried(in folder: URL, manifest: Data) -> RootRelease? {
-        guard let release = RootRelease(manifest: manifest) else { return nil }
+        guard let manifestObject = try? JSONSerialization.jsonObject(with: manifest) as? [String: Any] else {
+            return nil
+        }
         func regular(_ path: String) -> Bool {
             guard let descriptor = try? FileChunkReader.openRegularFile(path, under: folder) else { return false }
             Darwin.close(descriptor)
             return true
         }
-        guard regular(bootImage), regular(release.apkPath) else { return nil }
-        return release
+        func readRegular(_ path: String, maxBytes: Int = 256 * 1024) -> Data? {
+            guard let descriptor = try? FileChunkReader.openRegularFile(path, under: folder) else { return nil }
+            defer { Darwin.close(descriptor) }
+            var st = Darwin.stat()
+            guard Darwin.fstat(descriptor, &st) == 0, st.st_size >= 0, st.st_size <= maxBytes else { return nil }
+            let count = Int(st.st_size)
+            var buffer = Data(count: count)
+            let got = buffer.withUnsafeMutableBytes { raw -> Int in
+                guard let base = raw.baseAddress else { return 0 }
+                return Darwin.pread(descriptor, base, count, 0)
+            }
+            return got == count ? buffer : nil
+        }
+
+        var magiskVariant: Variant?
+        if manifestObject["root"] != nil {
+            guard let parsed = RootRelease(manifest: manifest),
+                regular(bootImage), regular(parsed.apkPath)
+            else { return nil }
+            magiskVariant = parsed.magisk
+        }
+
+        var ksuVariant: Variant?
+        var ksuStat = Darwin.stat()
+        let ksuDirPath = folder.appendingPathComponent("ksu").path
+        if Darwin.lstat(ksuDirPath, &ksuStat) == 0 {
+            guard (ksuStat.st_mode & S_IFMT) == S_IFDIR,
+                let ksuData = readRegular(ksuManifest),
+                let parsedKsu = parseKsuManifest(ksuData),
+                parsedKsu.files.allSatisfy(regular)
+            else { return nil }
+            ksuVariant = parsedKsu.variant
+        }
+
+        return RootRelease(magisk: magiskVariant, kernelsu: ksuVariant)
     }
 
-    /// Opens the Magisk app file of the release in `folder` for the upload:
-    /// the file `carried` saw, reached without a link, checked as a regular
-    /// file on the descriptor it was opened on and read from that descriptor.
+    public func openApk(for provider: RootProvider, in folder: URL, capacity: Int) throws -> FileChunkReader {
+        guard let selected = variant(for: provider) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        return try FileChunkReader(regularFileAt: selected.apkPath, under: folder, capacity: capacity)
+    }
+
     public func openApk(in folder: URL, capacity: Int) throws -> FileChunkReader {
         try FileChunkReader(regularFileAt: apkPath, under: folder, capacity: capacity)
     }
 
-    /// The Magisk app file inside the release `folder`.
+    public func apkURL(for provider: RootProvider, in folder: URL) -> URL? {
+        variant(for: provider).map { folder.appendingPathComponent($0.apkPath) }
+    }
+
     public func apkURL(in folder: URL) -> URL { folder.appendingPathComponent(apkPath) }
 }
 
@@ -110,15 +267,38 @@ public struct RootState: Equatable, Codable, Sendable {
         case stoppedStart
     }
 
+    /// Selected root provider; nil when root is off.
+    public var provider: RootProvider?
+
     /// The person's switch. Off for a new guest and for one stored before the
-    /// switch existed.
-    public var on = false
-    /// The start that is being handed to the runtime asks for the Magisk
-    /// ramdisk. Never saved: whether a boot used it is the runtime's own
-    /// record of that boot (`SessionRecord.ramdisk`), which a restart in
-    /// place or a process that ended before the runtime began cannot make
-    /// stale.
-    public var startRooted = false
+    /// switch existed; legacy `on: true` migrates to `.magisk`.
+    public var on: Bool {
+        get { provider != nil }
+        set {
+            if newValue {
+                if provider == nil { provider = .magisk }
+            } else {
+                provider = nil
+            }
+        }
+    }
+
+    /// Selected provider for the start being handed to the runtime. Never saved.
+    public var startProvider: RootProvider?
+
+    /// Whether the start being handed to the runtime asks for a root ramdisk.
+    /// Never saved.
+    public var startRooted: Bool {
+        get { startProvider != nil }
+        set {
+            if newValue {
+                if startProvider == nil { startProvider = provider ?? .magisk }
+            } else {
+                startProvider = nil
+            }
+        }
+    }
+
     /// The start that is being handed to the runtime is the person's "Start in
     /// safe mode": a start with root that asks the runtime for the one-shot
     /// safe-mode argument. Never saved, like `startRooted`, so that no later
@@ -126,14 +306,14 @@ public struct RootState: Equatable, Codable, Sendable {
     public var startSafe = false
     /// What Home owes the person, if anything.
     public var attention: Attention?
-    /// The version code the application itself put the Magisk app in at, in
-    /// this period of root being on; nil before. An app it only saw is not
-    /// recorded, since the application cannot tell whose it is. Turning root
-    /// off ends the period.
+    /// Magisk app version code put in during this period of Magisk being on.
     public var appVersionCode: Int?
     /// The application has put the Magisk app in this guest at some time.
-    /// Turning root off does not clear it.
     public var appEverHandled = false
+    /// KernelSU app version code put in during this period of KernelSU being on.
+    public var ksuAppVersionCode: Int?
+    /// The application has put the KernelSU app in this guest at some time.
+    public var ksuAppEverHandled = false
 
     /// The last install of the Magisk app the application ran, and why, for
     /// the bug report.
@@ -164,14 +344,12 @@ public struct RootState: Equatable, Codable, Sendable {
     }
 
     public var appInstall: AppInstall?
+    public var ksuAppInstall: AppInstall?
 
     /// The last start with root found the Magisk app absent and
-    /// `RootInstallRule` kept it out: the person removed it, or hid it with
-    /// Magisk's own "Hide the Magisk app", or removed Magisk's environment with
-    /// its Uninstall. Home then offers to put the app back. An install, a
-    /// start that finds the app, a change of the switch and a replaced data
-    /// disk clear it.
+    /// `RootInstallRule` kept it out.
     public var appAbsentKept = false
+    public var ksuAppAbsentKept = false
 
     /// The release the person closed the rooted update notice for (Home's
     /// "Root is on" card under "System image updated"): the card stays away
@@ -183,90 +361,188 @@ public struct RootState: Equatable, Codable, Sendable {
     /// Starts are without root while a failed start waits for the person.
     public var paused: Bool { attention == .failedStart }
 
-    /// The switch changed by the person. Off ends the period (and what waited
-    /// for a decision); on, with nothing pending, begins a new one.
-    public mutating func setOn(_ on: Bool) {
-        self.on = on
+    public func versionCode(for provider: RootProvider) -> Int? {
+        provider == .kernelsu ? ksuAppVersionCode : appVersionCode
+    }
+
+    public mutating func setVersionCode(_ code: Int?, for provider: RootProvider) {
+        if provider == .kernelsu { ksuAppVersionCode = code } else { appVersionCode = code }
+    }
+
+    public func everHandled(for provider: RootProvider) -> Bool {
+        provider == .kernelsu ? ksuAppEverHandled : appEverHandled
+    }
+
+    public mutating func setEverHandled(_ handled: Bool, for provider: RootProvider) {
+        if provider == .kernelsu { ksuAppEverHandled = handled } else { appEverHandled = handled }
+    }
+
+    public func installRecord(for provider: RootProvider) -> AppInstall? {
+        provider == .kernelsu ? ksuAppInstall : appInstall
+    }
+
+    public mutating func setInstallRecord(_ record: AppInstall?, for provider: RootProvider) {
+        if provider == .kernelsu { ksuAppInstall = record } else { appInstall = record }
+    }
+
+    public func absentKept(for provider: RootProvider) -> Bool {
+        provider == .kernelsu ? ksuAppAbsentKept : appAbsentKept
+    }
+
+    public mutating func setAbsentKept(_ kept: Bool, for provider: RootProvider) {
+        if provider == .kernelsu { ksuAppAbsentKept = kept } else { appAbsentKept = kept }
+    }
+
+    public mutating func setProvider(_ next: RootProvider?) {
+        let previous = provider
+        provider = next
         attention = nil
         appAbsentKept = false
-        if !on {
+        ksuAppAbsentKept = false
+        if next == nil {
             appVersionCode = nil
             appInstall = nil
+            ksuAppVersionCode = nil
+            ksuAppInstall = nil
+        } else if previous != nil, previous != next {
+            if previous == .magisk {
+                appVersionCode = nil
+                appInstall = nil
+            } else {
+                ksuAppVersionCode = nil
+                ksuAppInstall = nil
+            }
         }
     }
 
-    /// The data disk was replaced by another (a snapshot restored), which may
-    /// not have the Magisk app the application put in: what it remembers of
-    /// the app is forgotten, as in a new guest, and the next start with root
-    /// asks the guest again. The switch stays.
+    /// The switch changed by the person. Off ends the period (and what waited
+    /// for a decision); on, with nothing pending, begins a new one.
+    public mutating func setOn(_ on: Bool) {
+        setProvider(on ? (provider ?? .magisk) : nil)
+    }
+
+    /// The data disk was replaced by another (a snapshot restored).
     public mutating func dataDiskReplaced() {
         appVersionCode = nil
         appEverHandled = false
         appInstall = nil
         appAbsentKept = false
+        ksuAppVersionCode = nil
+        ksuAppEverHandled = false
+        ksuAppInstall = nil
+        ksuAppAbsentKept = false
     }
 
-    /// "Reinstall" beside the Magisk app row: what the application remembers of
-    /// the app is forgotten, so that the next start with root puts it in
-    /// (`RootInstallRule`), and the row goes. The switch stays.
+    public mutating func forgetApp(for target: RootProvider) {
+        setVersionCode(nil, for: target)
+        setInstallRecord(nil, for: target)
+        setAbsentKept(false, for: target)
+    }
+
     public mutating func forgetApp() {
-        appVersionCode = nil
-        appInstall = nil
-        appAbsentKept = false
+        forgetApp(for: provider ?? .magisk)
     }
 
-    /// What a Magisk app step that began earlier learned of the app, added to
-    /// the state as it is now. Only the app's own bookkeeping changes: the
-    /// switch, the pause and what Home owes are the person's and this
-    /// start's to change, and a step that ran while root was turned off
-    /// meanwhile starts no period and records nothing at all.
+    public mutating func adoptApp(from learned: RootState, for target: RootProvider) {
+        guard provider == target else { return }
+        setEverHandled(everHandled(for: target) || learned.everHandled(for: target), for: target)
+        if let code = learned.versionCode(for: target) {
+            setVersionCode(max(versionCode(for: target) ?? 0, code), for: target)
+        }
+        if let install = learned.installRecord(for: target) {
+            setInstallRecord(install, for: target)
+        }
+    }
+
     public mutating func adoptApp(from learned: RootState) {
-        guard on else { return }
-        appEverHandled = appEverHandled || learned.appEverHandled
-        if let code = learned.appVersionCode { appVersionCode = max(appVersionCode ?? 0, code) }
-        if let install = learned.appInstall { appInstall = install }
+        guard let active = provider else { return }
+        adoptApp(from: learned, for: active)
     }
 
     /// "Try with root again": the pause ends and the start that follows boots
-    /// Magisk (`AppModel.tryRootAgain` makes it at once).
+    /// the selected root provider.
     public mutating func tryAgain() {
-        on = true
+        if provider == nil { provider = .magisk }
         attention = nil
     }
 
     private enum CodingKeys: String, CodingKey {
-        case on, attention, appVersionCode, appEverHandled, appInstall, appAbsentKept, updateNoticeClosed
+        case on, provider, attention, appVersionCode, appEverHandled, appInstall, appAbsentKept
+        case ksuAppVersionCode, ksuAppEverHandled, ksuAppInstall, ksuAppAbsentKept, updateNoticeClosed
     }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        on = try values.decodeIfPresent(Bool.self, forKey: .on) ?? false
+        let explicitProvider = try? values.decodeIfPresent(RootProvider.self, forKey: .provider)
+        let legacyOn = try values.decodeIfPresent(Bool.self, forKey: .on) ?? false
+        if let explicitProvider {
+            provider = explicitProvider
+        } else {
+            provider = legacyOn ? .magisk : nil
+        }
         attention = try? values.decodeIfPresent(Attention.self, forKey: .attention)
         appVersionCode = try values.decodeIfPresent(Int.self, forKey: .appVersionCode)
         appEverHandled = try values.decodeIfPresent(Bool.self, forKey: .appEverHandled) ?? false
         appInstall = try? values.decodeIfPresent(AppInstall.self, forKey: .appInstall)
         appAbsentKept = (try? values.decodeIfPresent(Bool.self, forKey: .appAbsentKept)) ?? false
+        ksuAppVersionCode = try? values.decodeIfPresent(Int.self, forKey: .ksuAppVersionCode)
+        ksuAppEverHandled = (try? values.decodeIfPresent(Bool.self, forKey: .ksuAppEverHandled)) ?? false
+        ksuAppInstall = try? values.decodeIfPresent(AppInstall.self, forKey: .ksuAppInstall)
+        ksuAppAbsentKept = (try? values.decodeIfPresent(Bool.self, forKey: .ksuAppAbsentKept)) ?? false
         updateNoticeClosed = try? values.decodeIfPresent(String.self, forKey: .updateNoticeClosed)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(on, forKey: .on)
+        if let provider {
+            try container.encode(provider, forKey: .provider)
+        }
+        try container.encodeIfPresent(attention, forKey: .attention)
+        try container.encodeIfPresent(appVersionCode, forKey: .appVersionCode)
+        try container.encode(appEverHandled, forKey: .appEverHandled)
+        try container.encodeIfPresent(appInstall, forKey: .appInstall)
+        try container.encode(appAbsentKept, forKey: .appAbsentKept)
+        try container.encodeIfPresent(ksuAppVersionCode, forKey: .ksuAppVersionCode)
+        if ksuAppEverHandled {
+            try container.encode(ksuAppEverHandled, forKey: .ksuAppEverHandled)
+        }
+        try container.encodeIfPresent(ksuAppInstall, forKey: .ksuAppInstall)
+        if ksuAppAbsentKept {
+            try container.encode(ksuAppAbsentKept, forKey: .ksuAppAbsentKept)
+        }
+        try container.encodeIfPresent(updateNoticeClosed, forKey: .updateNoticeClosed)
     }
 }
 
 extension Guest {
-    /// Whether a start in `mode` boots the Magisk ramdisk: a normal start, with
-    /// the switch on, in a release that carries root, and no failed start
-    /// waiting for the person. `withoutRootOnce` is the person's "Start without
-    /// root" for this start alone.
+    /// Which root provider a start in `mode` boots, or nil for the stock ramdisk.
+    public func bootRootProvider(
+        mode: StartMode, availableProviders: [RootProvider], withoutRootOnce: Bool = false
+    ) -> RootProvider? {
+        guard mode == .normal, let chosen = root.provider, availableProviders.contains(chosen),
+            !root.paused, !withoutRootOnce
+        else { return nil }
+        return chosen
+    }
+
+    /// Whether a start in `mode` boots a root ramdisk.
     public func bootsRooted(mode: StartMode, releaseCarriesRoot: Bool, withoutRootOnce: Bool = false) -> Bool {
         mode == .normal && root.on && releaseCarriesRoot && !root.paused && !withoutRootOnce
     }
 }
 
-/// The Magisk app and how the guest is asked about it.
+/// The root manager app (`com.topjohnwu.magisk` or `me.weishu.kernelsu`) and how the guest is asked about it.
 public enum MagiskApp {
     public static let package = "com.topjohnwu.magisk"
 
+    static func probeCommand(package: String) -> String {
+        "pm list packages --show-versioncode \(package)"
+    }
+
     /// One line per package whose name contains the filter:
     /// `package:com.topjohnwu.magisk versionCode:31100`.
-    static let probeCommand = "pm list packages --show-versioncode \(package)"
+    static let probeCommand = probeCommand(package: package)
     /// What the guest says of the app.
     public enum Presence: Equatable, Sendable {
         case absent
@@ -277,7 +553,7 @@ public enum MagiskApp {
 
     /// The presence an answer states. Only the exact package counts, and a
     /// line that is not `package:<name> versionCode:<digits>` is no answer.
-    static func presence(of output: GuestShellOutput) -> Presence {
+    static func presence(of output: GuestShellOutput, package: String = package) -> Presence {
         guard output.exitCode == 0 else { return .unknown }
         var found: Presence = .absent
         for line in output.text.split(whereSeparator: \.isNewline) {
@@ -292,16 +568,28 @@ public enum MagiskApp {
         return found
     }
 
-    public static func presence(shell: any GuestShell, limit: Duration) async -> Presence {
-        guard let output = try? await shell.run(probeCommand, limit: limit) else { return .unknown }
-        return presence(of: output)
+    public static func presence(
+        shell: any GuestShell, package: String = package, limit: Duration
+    ) async -> Presence {
+        guard let output = try? await shell.run(probeCommand(package: package), limit: limit) else {
+            return .unknown
+        }
+        return presence(of: output, package: package)
     }
 
-    static let uninstallCommand = "pm uninstall --user 0 \(package)"
+    static func uninstallCommand(package: String) -> String {
+        "pm uninstall --user 0 \(package)"
+    }
+
+    static let uninstallCommand = uninstallCommand(package: package)
 
     /// Removes the app; whether the guest says it did.
-    public static func uninstall(shell: any GuestShell, limit: Duration) async -> Bool {
-        guard let output = try? await shell.run(uninstallCommand, limit: limit) else { return false }
+    public static func uninstall(
+        shell: any GuestShell, package: String = package, limit: Duration
+    ) async -> Bool {
+        guard let output = try? await shell.run(uninstallCommand(package: package), limit: limit) else {
+            return false
+        }
         return output.exitCode == 0
     }
 }

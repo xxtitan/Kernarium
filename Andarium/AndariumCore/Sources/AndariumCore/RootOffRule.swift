@@ -18,18 +18,22 @@ public enum RootOffRule {
     public static let appPolicy = AppPolicy.keep
 
     /// Whether a start without root asks the guest about the app to remove it.
-    public static func removesApp(state: RootState, policy: AppPolicy = RootOffRule.appPolicy) -> Bool {
-        policy == .uninstall && !state.on && state.appEverHandled
+    public static func removesApp(
+        state: RootState, provider: RootProvider = .magisk, policy: AppPolicy = RootOffRule.appPolicy
+    ) -> Bool {
+        policy == .uninstall && state.provider != provider && state.everHandled(for: provider)
     }
 
     /// A start without root, when the rule removes the app: removes it if it
     /// is there, and says whether the guest was asked successfully. Bounded by
     /// `limit` for each command.
-    public static func removeAppIfAny(shell: any GuestShell, limit: Duration) async -> Bool {
-        switch await MagiskApp.presence(shell: shell, limit: limit) {
+    public static func removeAppIfAny(
+        shell: any GuestShell, package: String = MagiskApp.package, limit: Duration
+    ) async -> Bool {
+        switch await MagiskApp.presence(shell: shell, package: package, limit: limit) {
         case .absent: return true
         case .unknown: return false
-        case .installed: return await MagiskApp.uninstall(shell: shell, limit: limit)
+        case .installed: return await MagiskApp.uninstall(shell: shell, package: package, limit: limit)
         }
     }
 }

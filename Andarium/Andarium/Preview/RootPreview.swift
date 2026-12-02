@@ -14,7 +14,7 @@ enum RootPreview {
     /// Home's screens, which scroll to the Root section.
     static let scrollTargets: [String: String] = [
         "home-root": "root", "home-root-on": "root", "home-root-warning": "root", "home-root-paused": "root",
-        "home-root-app-alert": "root", "home-root-reinstall": "root",
+        "home-root-app-alert": "root", "home-root-reinstall": "root", "home-root-ksu": "root",
     ]
 
     /// Info's screens of a copy whose release carries root: Acknowledgements
@@ -58,6 +58,9 @@ enum RootPreview {
             model.planAfterRestore = .update(from: PreviewData.previousSystemRelease, to: PreviewData.systemRelease)
         case "home-root-on":
             model.guest?.root.setOn(true)
+        case "home-root-ksu":
+            model.availableRootProviders = [.magisk, .kernelsu]
+            model.guest?.root.setProvider(.kernelsu)
         case "home-root-warning":
             // The warning is asked for once the screen is up, as a tap on the
             // switch asks: one asked for in the first frame is presented before
