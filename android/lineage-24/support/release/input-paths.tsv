@@ -26,6 +26,7 @@ excluded	android/lineage-24/build/verify-kernel-elf.py	verifier: accepts or refu
 input	android/lineage-24/metadata/base-manifest.xml	pins every Repo project of the source tree
 input	android/lineage-24/metadata/lineage.env	the source snapshot, the product and the build variant, all of which the manifest records
 input	android/lineage-24/metadata/magisk.env	the pinned Magisk release that the root/ files are made from
+excluded	android/lineage-24/metadata/kernelsu.env	the pinned inputs of the separate KernelSU artifact
 excluded	android/lineage-24/metadata/accepted-release.env	records which release was accepted, after the release exists
 excluded	android/lineage-24/metadata/accepted-aot.env	records which AOT artifact of that release was accepted, after the artifact exists
 input	android/lineage-24/overlay	the device/kernarium/andarium product tree, synchronized as one unit
@@ -65,6 +66,9 @@ excluded	android/lineage-24/tools/verify-accessibility-source.py	verifier
 excluded	android/lineage-24/tools/verify-aosp-patches.py	verifier
 excluded	android/lineage-24/tools/verify-initramfs.py	verifier
 excluded	android/lineage-24/tools/verify-magisk-boot.py	verifier
+excluded	android/lineage-24/tools/ksu-boot.py	builds the separate KernelSU artifact beside the release
+excluded	android/lineage-24/tools/ksu_image.py	formats and checks of the separate KernelSU artifact
+excluded	android/lineage-24/tools/verify-ksu-boot.py	verifier
 excluded	android/lineage-24/tools/verify-lineage-recovery.py	verifier
 excluded	android/lineage-24/tools/verify-mesa-venus-source.py	verifier
 excluded	android/lineage-24/tools/verify-target-files.py	verifier

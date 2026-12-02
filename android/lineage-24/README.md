@@ -1814,6 +1814,17 @@ release whose image carries that file names `"safe_mode"` in the optional
 `android.boot_options` of its manifest, derived from the image by
 `tools/publish-release.py`, and the host offers the start only where it does.
 
+An accepted release can also have an independent KernelSU companion artifact
+(`tools/ksu-boot.py`, `tools/ksu_image.py`, `tools/verify-ksu-boot.py`) built
+from its stock `init_boot` and the four pinned inputs declared in
+[`metadata/kernelsu.env`](metadata/kernelsu.env): the official `KernelSU` APK,
+the `meta-overlayfs` metamodule archive, the `ReSuSFS` module archive and the
+`ksu_susfs` arm64 utility. Installed below `.build/android/ksu/<release_dir>`
+(`install-release.py --ksu-artifact`) and staged to `.build/andarium-system/ksu/`
+(`Andarium/scripts/stage-system-image.py`), it leaves `release-manifest.json`
+and `root/` unchanged, and `metadata/accepted-ksu.env` (`scripts/check-embedded-artifacts.py --ksu`)
+gates its inclusion in Release archives.
+
 ### Superseded releases
 
 After a replacement release is validated, remove the superseded Android build,

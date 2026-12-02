@@ -1576,6 +1576,7 @@ class BuildPhaseTests(unittest.TestCase):
         self.assertIn("--aot", self.script)
         # And that its Acknowledgements are those of the accepted AOT artifact.
         self.assertIn("--aot --acknowledgements", self.script)
+        self.assertIn("--ksu", self.script)
         # And that the application carries no AOT diagnostics build.
         self.assertIn("check-no-aot-diagnostics.py", self.script)
 

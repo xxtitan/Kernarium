@@ -55,11 +55,16 @@ IMAGE_METADATA = ROOT / IMAGE_METADATA_RELATIVE
 KERNEL_DESCRIPTOR = ROOT / KERNEL_DESCRIPTOR_RELATIVE
 DISK_TOOL = ROOT / "android/lineage-24/tools/ubd-disk.py"
 ROOT_VERIFIER = ROOT / "android/lineage-24/tools/verify-magisk-boot.py"
+KSU_BUILDER = ROOT / "android/lineage-24/tools/ksu-boot.py"
+KSU_VERIFIER = ROOT / "android/lineage-24/tools/verify-ksu-boot.py"
+DEFAULT_KSU_ACCEPTANCE = ROOT / "android/lineage-24/metadata/accepted-ksu.env"
+DEFAULT_KSU_ROOT = ROOT / ".build/android/ksu"
 for _tools in (ROOT / "kernel/common/artifacts", ROOT / "android/lineage-24/tools", ROOT / "tools/aot",
                Path(__file__).resolve().parent):
     if str(_tools) not in sys.path:
         sys.path.insert(0, str(_tools))
 import contract_checks  # noqa: E402
+import ksu_image  # noqa: E402
 import magisk_image  # noqa: E402
 import runtime_release_identity  # noqa: E402
 
@@ -242,6 +247,66 @@ def verify_root_files(release: Path) -> None:
     if verified.returncode != 0:
         detail = (verified.stderr.strip() or verified.stdout.strip()).splitlines()
         raise StageError(f"the release's root files do not verify: {detail[-1] if detail else 'no reason given'}")
+
+
+def verify_ksu_files(staged: Path) -> None:
+    verified = subprocess.run(
+        [sys.executable, "-B", str(KSU_VERIFIER), "--system", str(staged)],
+        capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL,
+    )
+    if verified.returncode != 0:
+        detail = (verified.stderr.strip() or verified.stdout.strip()).splitlines()
+        raise StageError(f"the staged KernelSU files do not verify: {detail[-1] if detail else 'no reason given'}")
+
+
+def prepare_ksu_source(
+    release: Path,
+    manifest: dict,
+    *,
+    ksu_artifact: Path | None,
+    ksu_inputs: Path | None,
+    ksu_acceptance: Path,
+    ksu_root: Path,
+    temp_holder: list[Path],
+) -> Path | None:
+    if ksu_artifact is not None and ksu_inputs is not None:
+        raise StageError("--ksu-artifact and --ksu-inputs are mutually exclusive")
+    if ksu_inputs is not None:
+        work = Path(tempfile.mkdtemp(prefix=".stage-ksu."))
+        temp_holder.append(work)
+        built = work / ksu_image.KSU_DIRECTORY
+        result = subprocess.run(
+            [
+                sys.executable, "-B", str(KSU_BUILDER), "build",
+                "--release", str(release),
+                "--ksu-inputs", str(ksu_inputs.resolve()),
+                "--output", str(built),
+            ],
+            capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL,
+        )
+        if result.returncode != 0:
+            detail = (result.stderr.strip() or result.stdout.strip()).splitlines()
+            raise StageError(f"cannot synthesize KernelSU files: {detail[-1] if detail else 'no reason given'}")
+        return built
+    if ksu_artifact is not None:
+        artifact = ksu_artifact.resolve()
+        ksu_image.verify_against_release(artifact, release, StageError)
+        return artifact
+    if manifest.get("acceptance") == "accepted" and ksu_acceptance.is_file():
+        accepted_ksu = ksu_image.read_accepted(ksu_acceptance, StageError)
+        if (
+            accepted_ksu["LINEAGE24_ACCEPTED_KSU_RELEASE_ID"] == manifest.get("release_id")
+            and accepted_ksu[ksu_image.ARCHIVES_KEY] == "yes"
+        ):
+            dir_name = manifest.get("directory_name") or release.name
+            installed = (ksu_root / dir_name).resolve()
+            if not installed.is_dir():
+                raise StageError(
+                    f"accepted-ksu.env requires the KernelSU artifact at {installed}, which is not installed"
+                )
+            ksu_image.verify_against_release(installed, release, StageError, accepted=accepted_ksu)
+            return installed
+    return None
 
 
 def is_root_destination(relative: str) -> bool:
@@ -508,7 +573,7 @@ def copy(source: Path, destination: Path) -> None:
 
 
 def stage(release: Path, output: Path, manifest: bytes | None = None, extra: list[str] = (),
-          check=None, seal=None) -> None:
+          check=None, seal=None, ksu_source: Path | None = None) -> None:
     """Stages the release's files and the `extra` ones (its root files, only at their
     two canonical paths); `manifest` stands for the manifest's bytes. The staged
     copy is checked before it replaces the output: its root files verify, `seal`,
@@ -533,8 +598,18 @@ def stage(release: Path, output: Path, manifest: bytes | None = None, extra: lis
                 verify_root_files(scratch)
             except StageError as error:
                 raise StageError(f"the staged root files do not verify: {error}") from error
+        if ksu_source is not None:
+            ksu_dest = scratch / ksu_image.KSU_DIRECTORY
+            ksu_dest.mkdir(parents=True, exist_ok=True)
+            _, ksu_manifest, _ = ksu_image.check_ksu_directory(ksu_source, StageError)
+            for name in sorted({ksu_image.MANIFEST_NAME} | {PurePosixPath(p).name for p in ksu_image.ksu_files(ksu_manifest)}):
+                magisk_image.real_path_below(ksu_source, name, StageError)
+                copy(ksu_source / name, ksu_dest / name)
+                shutil.copymode(ksu_source / name, ksu_dest / name, follow_symlinks=False)
         if seal is not None:
             (scratch / MANIFEST).write_bytes(seal(scratch))
+        if ksu_source is not None:
+            verify_ksu_files(scratch)
         if check is not None:
             check(scratch)
         previous = None
@@ -601,13 +676,25 @@ def main(argv: list[str] | None = None) -> int:
         help="refuse unless this AOT artifact (tools/aot/release_artifact.py) was made from the "
              "system being staged, as the launch compares them",
     )
+    parser.add_argument(
+        "--ksu-artifact", type=Path, metavar="DIR",
+        help="stage a prebuilt KernelSU artifact directory (android/lineage-24/tools/ksu-boot.py)",
+    )
+    parser.add_argument(
+        "--ksu-inputs", type=Path, metavar="DIR",
+        help="synthesize and stage KernelSU files from the four pinned inputs in DIR",
+    )
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--acceptance", type=Path, default=DEFAULT_ACCEPTANCE, help=argparse.SUPPRESS)
     parser.add_argument("--releases", type=Path, default=DEFAULT_RELEASES, help=argparse.SUPPRESS)
+    parser.add_argument("--ksu-acceptance", type=Path, default=DEFAULT_KSU_ACCEPTANCE, help=argparse.SUPPRESS)
+    parser.add_argument("--ksu-root", type=Path, default=DEFAULT_KSU_ROOT, help=argparse.SUPPRESS)
     arguments = parser.parse_args(argv)
 
     notes: list[str] = []
     root_files: list[str] = []
+    ksu_source: Path | None = None
+    temp_dirs: list[Path] = []
     seal = None
     try:
         accepted = None
@@ -643,18 +730,37 @@ def main(argv: list[str] | None = None) -> int:
         else:
             check_release(release, manifest, accepted)
         root_files = check_root(release, manifest)
+        ksu_source = prepare_ksu_source(
+            release,
+            manifest,
+            ksu_artifact=arguments.ksu_artifact,
+            ksu_inputs=arguments.ksu_inputs,
+            ksu_acceptance=arguments.ksu_acceptance,
+            ksu_root=arguments.ksu_root,
+            temp_holder=temp_dirs,
+        )
         check = None
         if arguments.aot_artifact is not None:
             def check(staged_directory: Path, artifact: Path = arguments.aot_artifact) -> None:
                 check_aot_artifact(artifact, staged_directory)
-        stage(release, arguments.output, staged_manifest, root_files, check, seal)
+        stage(release, arguments.output, staged_manifest, root_files, check, seal, ksu_source=ksu_source)
         if seal is not None:
             notes = proof_notes(manifest, staged)
             if root_files:
                 notes.append("root files: checked against the proof's own init_boot and the APK, as a release's are")
+            if ksu_source is not None:
+                notes.append("KernelSU files: checked against the proof's own init_boot and metadata/kernelsu.env")
     except StageError as error:
         fail(str(error))
-    with_root = " with Magisk root files" if root_files else ""
+    finally:
+        for temp_dir in temp_dirs:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+    extras = []
+    if root_files:
+        extras.append("Magisk")
+    if ksu_source is not None:
+        extras.append("KernelSU")
+    with_root = f" with {' and '.join(extras)} root files" if extras else ""
     if notes:
         print(f"staged UNSIGNED PROOF {manifest['product_family']} {manifest['release_id']}{with_root}: {arguments.output}")
         for note in notes:

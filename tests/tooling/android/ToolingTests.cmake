@@ -143,6 +143,16 @@ uml_add_tooling_test(
     LABELS android;audit
     TIMEOUT 120)
 
+# The optional KernelSU companion artifact of an Android release: its four-input
+# pin, deterministic init_boot synthesis, verification, staging and archive gate.
+uml_add_tooling_test(
+    NAME lineage24-ksu-root
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_ksu_root.py
+        --source-root ${PROJECT_SOURCE_DIR}
+    LABELS android;audit
+    TIMEOUT 120)
+
 uml_add_tooling_test(
     NAME android17-macos-launcher-options
     COMMAND ${Python3_EXECUTABLE} -B

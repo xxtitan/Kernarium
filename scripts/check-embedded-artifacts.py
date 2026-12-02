@@ -117,6 +117,7 @@ for _tools in ("kernel/common/artifacts", "android/lineage-24/tools", "tools/aot
     sys.path.insert(0, str(HERE / _tools))
 import acknowledgements as acknowledgements_generator  # noqa: E402
 import contract_checks  # noqa: E402
+import ksu_image  # noqa: E402
 import magisk_image  # noqa: E402
 import release_artifact  # noqa: E402
 import release_inputs  # noqa: E402
@@ -132,6 +133,7 @@ STAGED_SYSTEM = ".build/andarium-system"
 INSTALLED_RELEASES = ".build/android/releases"
 # The AOT artifact beside it, and where the framework holds its blob.
 INSTALLED_AOT = ".build/android/aot"
+INSTALLED_KSU = ".build/android/ksu"
 AOT_NAME = "UmlArm64Aot"
 PACKAGED_AOT = f"Frameworks/{AOT_NAME}.framework/{AOT_NAME}"
 AOT_SECTION = ("__TEXT", "__text")
@@ -919,6 +921,135 @@ def check_aot(repo, report, app, acknowledgements=False):
     )
 
 
+# --------------------------------------------------------------- KernelSU --
+
+
+def _check_ksu_tree(report, system_dir, expected_manifest_sha256, label):
+    held = system_dir / ksu_image.KSU_DIRECTORY
+    try:
+        _, manifest, _ = ksu_image.check_ksu_directory(
+            held,
+            lambda msg: ValueError(msg),
+            accepted={
+                "LINEAGE24_ACCEPTED_KSU_RELEASE_ID": expected_manifest_sha256[0],
+                "LINEAGE24_ACCEPTED_KSU_MANIFEST_SHA256": expected_manifest_sha256[1],
+                "LINEAGE24_ACCEPTED_KSU_BOOT_IMAGE_SHA256": expected_manifest_sha256[2],
+            },
+        )
+        return manifest
+    except ValueError as error:
+        report.error(f"{label} has invalid or mismatched KernelSU files", str(error))
+        return None
+
+
+def check_ksu(repo, report, staged_root, app):
+    descriptor_path = repo / ksu_image.ACCEPTED_DESCRIPTOR
+    accepted = None
+    if descriptor_path.exists():
+        try:
+            accepted = ksu_image.read_accepted(descriptor_path, ValueError)
+        except ValueError as error:
+            report.error("the accepted KernelSU descriptor is unreadable", str(error))
+            return
+
+    staged_ksu = staged_root / ksu_image.KSU_DIRECTORY
+    packaged_ksu = (app / PACKAGED_SYSTEM / ksu_image.KSU_DIRECTORY) if app is not None else None
+    has_staged = os.path.lexists(staged_ksu)
+    has_packaged = packaged_ksu is not None and os.path.lexists(packaged_ksu)
+
+    if accepted is None:
+        if has_staged:
+            report.error(
+                "the staged system carries KernelSU files, but no KernelSU artifact is accepted",
+                f"{ksu_image.ACCEPTED_DESCRIPTOR} names none",
+            )
+        if has_packaged:
+            report.error(
+                "the packaged application carries KernelSU files, but no KernelSU artifact is accepted",
+                f"{ksu_image.ACCEPTED_DESCRIPTOR} names none",
+            )
+        if not has_staged and not has_packaged:
+            report.note("no KernelSU artifact is accepted, and the system carries none")
+        return
+
+    release_id = accepted["LINEAGE24_ACCEPTED_KSU_RELEASE_ID"]
+    label = f"the KernelSU artifact of {release_id}"
+    archives = accepted[ksu_image.ARCHIVES_KEY] == "yes"
+    try:
+        release = descriptor_of(repo, ANDROID_DESCRIPTOR)
+        release_directory = release["LINEAGE24_ACCEPTED_DIRECTORY_NAME"]
+        accepted_release = release["LINEAGE24_ACCEPTED_RELEASE_ID"]
+    except (ValueError, KeyError) as error:
+        report.error("the Android release descriptor is unreadable", str(error))
+        return
+    if accepted_release != release_id:
+        report.error(f"{label} is not for the accepted Android release {accepted_release}")
+        return
+
+    binding = (
+        release_id,
+        accepted["LINEAGE24_ACCEPTED_KSU_MANIFEST_SHA256"],
+        accepted["LINEAGE24_ACCEPTED_KSU_BOOT_IMAGE_SHA256"],
+    )
+    if not archives:
+        if has_staged:
+            report.error(
+                "the staged system carries KernelSU files, which no archive may yet",
+                f"{ksu_image.ACCEPTED_DESCRIPTOR} sets {ksu_image.ARCHIVES_KEY} to no",
+            )
+        if has_packaged:
+            report.error(
+                "the application carries KernelSU files, which no archive may yet",
+                f"{ksu_image.ACCEPTED_DESCRIPTOR} sets {ksu_image.ARCHIVES_KEY} to no",
+            )
+    else:
+        if not has_staged:
+            report.error(
+                f"{label} is accepted for archives, but the staged system carries no ksu/ directory",
+                f"{staged_ksu} is missing; stage with Andarium/scripts/stage-system-image.py",
+            )
+        else:
+            _check_ksu_tree(report, staged_root, binding, "the staged system")
+        if app is not None:
+            if not has_packaged:
+                report.error(
+                    f"{label} is accepted for archives, but the packaged system carries no ksu/ directory",
+                    f"{packaged_ksu} is missing",
+                )
+            else:
+                _check_ksu_tree(report, app / PACKAGED_SYSTEM, binding, "the packaged system")
+
+    installed = repo / INSTALLED_KSU / release_directory
+    if not installed.is_dir():
+        if archives or has_staged or has_packaged:
+            report.pend(
+                f"ksu-{release_id}",
+                f"{label} is not installed, so its generator inputs cannot be compared with this commit",
+                f"expected at {INSTALLED_KSU}/{release_directory} (install-release.py --ksu-artifact)",
+            )
+        return
+    try:
+        _, manifest, _ = ksu_image.check_ksu_directory(installed, ValueError, accepted=accepted)
+    except ValueError as error:
+        report.error(f"the installed KernelSU artifact is not the accepted one: {error}")
+        return
+    changed = ksu_image.generator_changes(manifest, repo)
+    if not changed:
+        report.note(f"{label}: its generator inputs are the ones on this commit")
+        return
+    details = []
+    for path in changed:
+        details.append(path)
+        for line in commit_lines(commits_touching(repo, path)):
+            details.append(f"    {line}")
+    report.pend(
+        f"ksu-{release_id}",
+        f"{label} is behind this commit: {len(changed)} generator input"
+        f"{'s' if len(changed) != 1 else ''} differ from what it was built with",
+        *details,
+    )
+
+
 # ----------------------------------------------------------------- kernel --
 
 
@@ -1235,6 +1366,8 @@ def main(argv=None):
                         help="check an accepted kernel bundle (repeatable)")
     parser.add_argument("--aot", action="store_true",
                         help="check the AOT artifact and, with --app, the framework that packages it")
+    parser.add_argument("--ksu", action="store_true",
+                        help="check the KernelSU artifact and its staged/packaged ksu/ directory")
     parser.add_argument("--acknowledgements", action="store_true",
                         help="with --aot, check that the Acknowledgements list the notices "
                              "of the accepted AOT artifact")
@@ -1242,8 +1375,8 @@ def main(argv=None):
                         help=f"the release IDs the user decided to ship as they are "
                              f"(default: ${DECISION_ENV})")
     options = parser.parse_args(argv)
-    if not options.android_release and not options.kernel and not options.aot:
-        parser.error("name an artifact: --android-release, --kernel or --aot")
+    if not options.android_release and not options.kernel and not options.aot and not options.ksu:
+        parser.error("name an artifact: --android-release, --kernel, --aot or --ksu")
     if options.acknowledgements and not options.aot:
         parser.error("--acknowledgements compares with the AOT artifact: name --aot too")
 
@@ -1269,6 +1402,9 @@ def main(argv=None):
                     *release_artifact.GENERATOR_INPUTS]
         if options.acknowledgements:
             covered.append(ACKNOWLEDGEMENTS)
+    if options.ksu:
+        covered += [ksu_image.ACCEPTED_DESCRIPTOR, ANDROID_DESCRIPTOR,
+                    *ksu_image.GENERATOR_INPUTS]
     for name in options.kernel:
         kernel = KERNELS[name]
         covered += [kernel["descriptor"], kernel["metadata"], *kernel["series"], *kernel["fragments"]]
@@ -1292,6 +1428,9 @@ def main(argv=None):
         check_kernel(repo, report, name, options.app)
     if options.aot:
         check_aot(repo, report, options.app, options.acknowledgements)
+    if options.ksu:
+        staged = options.staged if options.staged is not None else repo / STAGED_SYSTEM
+        check_ksu(repo, report, staged, options.app)
     return report.finish()
 
 

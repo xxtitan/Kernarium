@@ -15,6 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools/aot"))
 
+import ksu_image  # noqa: E402
 import release_artifact  # noqa: E402
 from release_common import (  # noqa: E402
     fail,
@@ -63,6 +64,15 @@ def main() -> None:
             "beside the releases, in the aot directory of the destination root's parent"
         ),
     )
+    parser.add_argument(
+        "--ksu-artifact",
+        type=Path,
+        help=(
+            "a KernelSU artifact built from this release (android/lineage-24/tools/ksu-boot.py); "
+            "checked against the release before it is installed, then installed "
+            "beside the releases, in the ksu directory of the destination root's parent"
+        ),
+    )
     args = parser.parse_args()
 
     reject_nonlocal_syntax(args.source)
@@ -72,7 +82,7 @@ def main() -> None:
 
     android_root = Path(__file__).resolve().parents[1]
     if args.print_acceptance:
-        if args.destination_root or args.acceptance or args.aot_artifact:
+        if args.destination_root or args.acceptance or args.aot_artifact or args.ksu_artifact:
             fail("--print-acceptance takes only --source")
         text = render_acceptance(load_manifest(source))
         with tempfile.TemporaryDirectory(prefix="print-acceptance.") as scratch:
@@ -126,6 +136,20 @@ def main() -> None:
             )
         except release_artifact.ArtifactError as error:
             fail(f"AOT artifact: {error}")
+    ksu_artifact = None
+    ksu_accepted = None
+    if args.ksu_artifact is not None:
+        ksu_artifact = args.ksu_artifact
+        if not ksu_artifact.is_absolute():
+            ksu_artifact = (Path.cwd() / ksu_artifact).resolve()
+        accepted_ksu_path = android_root / "metadata/accepted-ksu.env"
+        if accepted_ksu_path.is_file():
+            candidate_ksu = ksu_image.read_accepted(accepted_ksu_path, lambda msg: fail(f"KernelSU artifact: {msg}"))
+            if candidate_ksu["LINEAGE24_ACCEPTED_KSU_RELEASE_ID"] == manifest["release_id"]:
+                ksu_accepted = candidate_ksu
+        ksu_image.verify_against_release(
+            ksu_artifact, source, lambda msg: fail(f"KernelSU artifact: {msg}"), accepted=ksu_accepted
+        )
     destination_root.mkdir(parents=True, exist_ok=True)
     if destination_root.is_symlink():
         fail("destination root must not be a symlink")
@@ -160,6 +184,30 @@ def main() -> None:
         except release_artifact.ArtifactError as error:
             fail(f"AOT artifact: {error}")
         print(f"installed AOT artifact: {installed}")
+    if ksu_artifact is not None:
+        ksu_root = destination_root.parent / "ksu"
+        ksu_root.mkdir(parents=True, exist_ok=True)
+        if ksu_root.is_symlink():
+            fail("KernelSU destination root must not be a symlink")
+        ksu_dest = ksu_root / manifest["directory_name"]
+        if ksu_dest.exists() or ksu_dest.is_symlink():
+            fail("KernelSU artifact is already installed")
+        ksu_parent = Path(tempfile.mkdtemp(prefix=f".{manifest['directory_name']}.", dir=ksu_root))
+        ksu_stage = ksu_parent / manifest["directory_name"]
+        ksu_stage.mkdir()
+        try:
+            for item in sorted(ksu_artifact.iterdir()):
+                shutil.copyfile(item, ksu_stage / item.name, follow_symlinks=False)
+                shutil.copymode(item, ksu_stage / item.name, follow_symlinks=False)
+            ksu_image.verify_against_release(
+                ksu_stage, destination, lambda msg: fail(f"KernelSU artifact: {msg}"), accepted=ksu_accepted
+            )
+            os.replace(ksu_stage, ksu_dest)
+            ksu_parent.rmdir()
+        except BaseException:
+            shutil.rmtree(ksu_parent, ignore_errors=True)
+            raise
+        print(f"installed KernelSU artifact: {ksu_dest}")
 
 
 if __name__ == "__main__":
