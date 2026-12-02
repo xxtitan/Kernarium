@@ -1387,6 +1387,7 @@ void appendKernelCommandLine(
         kernarium::timezone::prefix,
         uml::camera::layoutArgumentPrefix,
         uml::android::safeModePrefix,
+        uml::android::ksuPrefix,
         uml::android::displayEdgesPrefix};
     /* A run that has the installation's serial number drops the release's
      * fixed one; a run that has none leaves the release's command line as it
@@ -2209,6 +2210,10 @@ private:
             request_.hostFeatures,
             cameras_.layout,
             request_.identity.serial);
+        if (const auto ksu = uml::android::ksuArgument(androidBoot_.kind());
+            !ksu.empty()) {
+            arguments.emplace_back(ksu);
+        }
         /* The person's safe start is the run's first boot alone: a restart
          * inside the run (Android's Restart, a reboot from Magisk) boots
          * without it, and so does recovery. */
@@ -2306,6 +2311,8 @@ private:
         switch (boot.kind()) {
         case uml::android::RamdiskKind::root:
             return uml::runtime::BootRamdisk::root;
+        case uml::android::RamdiskKind::kernelsu:
+            return uml::runtime::BootRamdisk::kernelsu;
         case uml::android::RamdiskKind::recovery:
             return uml::runtime::BootRamdisk::recovery;
         case uml::android::RamdiskKind::stock:
@@ -2671,7 +2678,8 @@ int runtimeRun(
                 kernarium::identity::identityRequest(
                     statedIdentity, dataDisk,
                     { release / uml::android::releaseSystemDisk,
-                      release / uml::android::releaseRootBootImage }));
+                      release / uml::android::releaseRootBootImage,
+                      release / uml::android::releaseKsuBootImage }));
             const auto& resolved = prepared.identity;
             if (prepared.disk.change != uml::android::DataDiskChange::none)
                 std::printf(
@@ -2717,7 +2725,10 @@ int runtimeRun(
              * none cannot be asked for root. */
             request.androidRoot = kernarium::androidroot::rootMode(*boot);
             request.androidSafeMode = kernarium::androidroot::safeMode(*boot);
-            if (request.androidRoot == uml::android::RootMode::on) {
+            switch (request.androidRoot) {
+            case uml::android::RootMode::off:
+                break;
+            case uml::android::RootMode::magisk:
                 if (!request.androidStorage->carriesRoot()) {
                     std::fputs(
                         "Kernarium: this Android release carries no root "
@@ -2728,6 +2739,24 @@ int runtimeRun(
                 std::fputs(
                     "Kernarium: Android boots the release's root ramdisk\n",
                     stderr);
+                break;
+            case uml::android::RootMode::kernelsu:
+                if (!request.androidStorage->carriesKernelSU()) {
+                    std::fputs(
+                        "Kernarium: this Android release carries no KernelSU "
+                        "boot image\n",
+                        stderr);
+                    return -UML_EMULATOR_INVALID_ARGUMENT;
+                }
+                std::fputs(
+                    "Kernarium: Android boots the release's KernelSU ramdisk\n",
+                    stderr);
+                break;
+            default:
+                std::fputs(
+                    "Kernarium: unknown Android root mode\n",
+                    stderr);
+                return -UML_EMULATOR_INVALID_ARGUMENT;
             }
         } catch (const std::exception& error) {
             std::fprintf(

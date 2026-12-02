@@ -227,9 +227,9 @@ request states values only for a run that needs fixed ones
 states the release an Android guest boots to the emulator, which the
 ahead-of-time component needs; a request keeps it out with
 `android_aot_disabled` (API 45), as Andarium's automation setting
-`ANDARIUM_AOT=0` does, and Kernarium sends none. It also asks whether the guest boots the release's root ramdisk
-(`android_root`, API 46; zero, which Kernarium sends, boots the release's own):
-the ramdisk is the release's Magisk-patched file and no request names a path
+`ANDARIUM_AOT=0` does, and Kernarium sends none. It also selects a normal boot's root ramdisk
+(`android_root`, API 46; explicit `KERNARIUM_RUNTIME_ANDROID_ROOT_` values in API 58; zero, which Kernarium sends, boots the release's own):
+`MAGISK` (`1`) boots `root/init_boot-magisk.img`, and `KERNELSU` (`2`) boots `ksu/init_boot-ksu.img` with `androidboot.kernarium.ksu=1`; no request names a path
 ([the boot selection](../darwin/device/block/README.md#boot-selection)). A
 nonzero `android_safe_mode` (API 47) adds `androidboot.kernarium.safe_mode=1`
 to the run's first boot only, never to a recovery boot or a restart, which a

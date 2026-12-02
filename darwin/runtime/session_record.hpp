@@ -368,12 +368,13 @@ void set_session_boot_facts(bool console_reports_completion,
 	unsigned restarts) noexcept;
 
 /* Which ramdisk a boot starts the guest with, as the state says it: the
- * release's own, the root image's (Magisk patched in) or recovery's. */
+ * release's own, Magisk's (`root`), recovery's or KernelSU's (`kernelsu`). */
 enum class BootRamdisk : std::uint8_t {
 	unreported,
 	stock,
 	root,
 	recovery,
+	kernelsu,
 };
 
 /* The ramdisk of the boot that begins, once the host has chosen it (after

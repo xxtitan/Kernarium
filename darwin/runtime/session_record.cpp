@@ -1566,6 +1566,7 @@ std::size_t format_state(char *buffer, char *scratch, SessionEnd end,
 		case BootRamdisk::stock: record.text("\nramdisk stock"); break;
 		case BootRamdisk::root: record.text("\nramdisk root"); break;
 		case BootRamdisk::recovery: record.text("\nramdisk recovery"); break;
+		case BootRamdisk::kernelsu: record.text("\nramdisk kernelsu"); break;
 		case BootRamdisk::unreported: break;
 		}
 	}

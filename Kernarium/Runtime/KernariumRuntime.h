@@ -12,8 +12,9 @@
  * the end of the table; 54 adds set_background_qos at the end of the table;
  * 55 adds set_audio_media_paused at the end of the table; 56 adds
  * read_gpu_waiters at the end of the table; 57 adds set_audio_cushion and
- * audio_cushion_command at the end of the table. */
-#define KERNARIUM_RUNTIME_API_VERSION 57U
+ * audio_cushion_command at the end of the table; 58 replaces nonzero
+ * android_root with explicit KERNARIUM_RUNTIME_ANDROID_ROOT_ provider values. */
+#define KERNARIUM_RUNTIME_API_VERSION 58U
 
 #if defined(__OBJC__)
 @class MTKView;
@@ -58,6 +59,14 @@ enum {
     KERNARIUM_RUNTIME_ANDROID_BOOT_AUTO = 0,
     KERNARIUM_RUNTIME_ANDROID_BOOT_NORMAL = 1,
     KERNARIUM_RUNTIME_ANDROID_BOOT_RECOVERY = 2,
+};
+
+/* Which normal-boot root ramdisk kernarium_runtime_boot.android_root selects
+ * (runtime API 46; explicit provider values in API 58). */
+enum {
+    KERNARIUM_RUNTIME_ANDROID_ROOT_OFF = 0,
+    KERNARIUM_RUNTIME_ANDROID_ROOT_MAGISK = 1,
+    KERNARIUM_RUNTIME_ANDROID_ROOT_KERNELSU = 2,
 };
 
 /* The bits of kernarium_runtime_boot.android_host_features (runtime API 31).
@@ -225,15 +234,16 @@ enum {
  * at each boot request, and a guest that restarts itself inside a run keeps the
  * one its run was asked with. A Linux guest ignores it.
  *
- * android_root (runtime API 46) asks for the root boot: a nonzero value starts
- * the guest, on every boot and restart of the run, with the Magisk-patched
- * ramdisk that the release carries beside its system disk
- * (darwin/device/block/README.md, "Boot selection"). Zero, and a request whose
- * struct_size does not cover the field, boot the release's own ramdisk, so
- * Kernarium is unchanged. The runtime never takes a ramdisk from any other
- * file: a request for root against a release that carries none fails the run
- * with -UML_EMULATOR_INVALID_ARGUMENT, and recovery keeps its own ramdisk. A
- * Linux guest ignores the field.
+ * android_root (runtime API 46; provider values in API 58) selects a normal
+ * boot's root ramdisk: KERNARIUM_RUNTIME_ANDROID_ROOT_MAGISK (1) starts the
+ * guest with `root/init_boot-magisk.img`, and
+ * KERNARIUM_RUNTIME_ANDROID_ROOT_KERNELSU (2) starts it with
+ * `ksu/init_boot-ksu.img` and activates built-in KernelSU (`androidboot.kernarium.ksu=1`).
+ * Zero, and a request whose struct_size does not cover the field, boot the
+ * release's own ramdisk. An unknown value, or a request for a provider whose
+ * image the release does not carry, fails the run with
+ * -UML_EMULATOR_INVALID_ARGUMENT, and recovery keeps its own ramdisk. A Linux
+ * guest ignores the field.
  *
  * android_safe_mode (runtime API 47) asks for the safe start: a nonzero value
  * adds androidboot.kernarium.safe_mode=1 to the run's first boot when that boot

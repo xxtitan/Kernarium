@@ -386,7 +386,8 @@ void test_the_record_names_the_boots_ramdisk()
 	for (const auto &[ramdisk, name] :
 	     {std::pair{uml::runtime::BootRamdisk::stock, "stock"},
 		     std::pair{uml::runtime::BootRamdisk::root, "root"},
-		     std::pair{uml::runtime::BootRamdisk::recovery, "recovery"}}) {
+		     std::pair{uml::runtime::BootRamdisk::recovery, "recovery"},
+		     std::pair{uml::runtime::BootRamdisk::kernelsu, "kernelsu"}}) {
 		uml::runtime::reset_session_record();
 		uml::runtime::set_session_boot_facts(true, 1);
 		uml::runtime::set_session_boot_ramdisk(ramdisk);

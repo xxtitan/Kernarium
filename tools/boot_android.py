@@ -391,10 +391,12 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespac
     )
     parser.add_argument(
         "--root",
-        action="store_true",
+        nargs="?",
+        const="magisk",
+        choices=("magisk", "kernelsu"),
         help=(
-            "boot the release's Magisk-patched ramdisk in place of its own "
-            "(only a release that carries root/ has one; recovery keeps its own)"
+            "boot the release's Magisk or KernelSU ramdisk in place of its own "
+            "(bare --root selects magisk; recovery keeps its own)"
         ),
     )
     parser.add_argument(
@@ -546,7 +548,11 @@ def emulator_command(
         *([f"--android-data-gib={data_gib}"] if data_gib is not None else []),
         *identity_arguments(options, data_disk),
         f"--android-boot-mode={options.boot_mode}",
-        *(["--android-root"] if getattr(options, "root", False) else []),
+        *(
+            ["--android-root=kernelsu"]
+            if getattr(options, "root", None) == "kernelsu"
+            else (["--android-root"] if getattr(options, "root", False) else [])
+        ),
         *(["--android-safe-mode"] if getattr(options, "safe_mode", False) else []),
         *(
             [f"--android-display-edges={options.display_edges}"]

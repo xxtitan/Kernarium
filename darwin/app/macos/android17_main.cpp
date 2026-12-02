@@ -37,6 +37,7 @@ constexpr std::string_view boot_mode_option{"--android-boot-mode="};
 /* A bare flag: the normal boot's ramdisk is the release's own Magisk-patched
  * one, which only a release that carries root has. */
 constexpr std::string_view root_option{"--android-root"};
+constexpr std::string_view root_value_option{"--android-root="};
 /* A bare flag: the run's first boot carries the one-shot safe-mode argument
  * (uml::android::safeModeArgument), which a release whose image has the init
  * file for it turns into Android's own safe mode. */
@@ -175,6 +176,10 @@ AndroidOptions parse_options(int argc, char *const argv[])
 			throw std::invalid_argument(
 				"the Android safe start follows --android-safe-mode");
 		if (uml::android::carriesPrefix(argument,
+						uml::android::ksuPrefix))
+			throw std::invalid_argument(
+				"the Android KernelSU activation follows --android-root=kernelsu");
+		if (uml::android::carriesPrefix(argument,
 						uml::android::displayEdgesPrefix))
 			throw std::invalid_argument(
 				"the Android screen shape follows --android-display-edges");
@@ -240,10 +245,25 @@ AndroidOptions parse_options(int argc, char *const argv[])
 			continue;
 		}
 		if (argument == root_option) {
-			if (options.root == uml::android::RootMode::on)
+			if (options.root != uml::android::RootMode::off)
 				throw std::invalid_argument(
 					"--android-root may be specified only once");
-			options.root = uml::android::RootMode::on;
+			options.root = uml::android::RootMode::magisk;
+			continue;
+		}
+		if (argument.starts_with(root_value_option)) {
+			if (options.root != uml::android::RootMode::off)
+				throw std::invalid_argument(
+					"--android-root may be specified only once");
+			const auto provider =
+				argument.substr(root_value_option.size());
+			if (provider == "magisk")
+				options.root = uml::android::RootMode::magisk;
+			else if (provider == "kernelsu")
+				options.root = uml::android::RootMode::kernelsu;
+			else
+				throw std::invalid_argument(
+					"--android-root must be magisk or kernelsu");
 			continue;
 		}
 		if (argument == safe_mode_option) {
@@ -359,9 +379,9 @@ void print_usage()
 			"  --android-data-gib=N (capacity of a new data disk, or growth of an\n"
 			"      existing one; a larger disk is kept, never shrunk)\n"
 			"  --android-boot-mode=auto|normal|recovery\n"
-			"  --android-root (the normal boot's ramdisk is the release's own with\n"
-			"      Magisk patched in, which only a release that carries root has;\n"
-			"      recovery keeps its own)\n"
+			"  --android-root[=magisk|kernelsu] (the normal boot's ramdisk is the\n"
+			"      release's Magisk or KernelSU image; bare --android-root selects\n"
+			"      magisk; recovery keeps its own)\n"
 			"  --android-safe-mode (the first boot of the run, never a restart or\n"
 			"      recovery, starts in Android's safe mode, in which Magisk keeps its\n"
 			"      modules off; a release whose image has the init file for it)\n"
@@ -428,6 +448,7 @@ std::vector<std::string> boot_command_line(
 		uml::android::lcdDensityPrefix,
 		uml::android::hwTimeoutMultiplierPrefix,
 		uml::android::safeModePrefix,
+		uml::android::ksuPrefix,
 		uml::android::displayEdgesPrefix};
 	/* A run that has a serial number of its own drops the release's fixed
 	 * one; a run with none leaves the release's command line as it is. */
@@ -451,6 +472,9 @@ std::vector<std::string> boot_command_line(
 	/* Android init imports this as ro.boot.serialno and ro.serialno. */
 	if (serial)
 		forwarded.emplace_back(uml::android::serialArgument(*serial));
+	if (const auto ksu = uml::android::ksuArgument(boot.kind());
+	    !ksu.empty())
+		forwarded.emplace_back(ksu);
 	/* The safe start is the run's first boot alone: a restart boots without it,
 	 * and so does recovery. */
 	if (const auto safe = uml::android::safeModeArgument(
@@ -474,7 +498,10 @@ std::vector<std::string> boot_command_line(
 			storage.release().c_str(),
 			boot.mode == uml::android::BootMode::recovery
 				? "recovery"
-				: boot.ramdiskFile.empty() ? "normal" : "normal (root)",
+				: boot.kind() == uml::android::RamdiskKind::kernelsu
+					  ? "normal (kernelsu)"
+					  : boot.ramdiskFile.empty() ? "normal"
+								     : "normal (root)",
 			storage.systemDisk().c_str(), storage.dataDisk().c_str());
 	return forwarded;
 }
@@ -585,7 +612,8 @@ int main(int argc, char *argv[], char *envp[])
 				{.file = options.identity_file,
 				 .stated = {options.serial, std::nullopt},
 				 .images = {release / uml::android::releaseSystemDisk,
-					    release / uml::android::releaseRootBootImage}});
+					    release / uml::android::releaseRootBootImage,
+					    release / uml::android::releaseKsuBootImage}});
 			const auto &prepared_disk = installation.disk;
 			const auto &resolved = installation.identity;
 			announce_data_disk(prepared_disk, options.data_gib);

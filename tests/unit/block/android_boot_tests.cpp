@@ -1028,6 +1028,31 @@ void testRootBootImage(const Fixture &fixture, const fs::path &directory)
 		(void)storage.selectBoot(android::BootMode::normal, android::RootMode::on);
 	});
 	flipByte(data, sectorSize + 20U);
+
+	/* Companion KernelSU image under ksu/init_boot-ksu.img. */
+	require(!storage.carriesKernelSU());
+	requireThrows([&] {
+		(void)storage.selectBoot(android::BootMode::normal, android::RootMode::kernelsu);
+	});
+	require(android::ksuArgument(android::RamdiskKind::stock).empty());
+	require(android::ksuArgument(android::RamdiskKind::root).empty());
+	require(android::ksuArgument(android::RamdiskKind::recovery).empty());
+	require(android::ksuArgument(android::RamdiskKind::kernelsu) ==
+		"androidboot.kernarium.ksu=1");
+
+	const auto ksuImage = release / android::releaseKsuBootImage;
+	fs::create_directory(release / "ksu");
+	fs::copy_file(image, ksuImage);
+	require(storage.carriesKernelSU());
+	const auto ksuBoot =
+		storage.selectBoot(android::BootMode::normal, android::RootMode::kernelsu);
+	require(ksuBoot.kind() == android::RamdiskKind::kernelsu);
+	require(ksuBoot.ramdiskFile == ksuImage);
+	require(storage.selectBoot(android::BootMode::recovery, android::RootMode::kernelsu)
+			.kind() == android::RamdiskKind::recovery);
+	require(storage.selectRestartBoot(android::RootMode::kernelsu).boot.kind() ==
+		android::RamdiskKind::kernelsu);
+
 	fs::remove_all(release);
 	fs::remove(data);
 }

@@ -300,6 +300,10 @@ class BootAndroidTests(unittest.TestCase):
         self.assertEqual(command.count("--android-root"), 1)
         # It rides beside the boot mode and never names a file: the ramdisk is the release's.
         self.assertFalse(any(argument.startswith("--android-root=") for argument in command))
+        ksu_options = boot_android.parse_arguments(["--root=kernelsu"])
+        ksu_command = boot_android.emulator_command(ksu_options, Path("/r"), Path("/i"), Path("/e"))
+        self.assertEqual(ksu_options.root, "kernelsu")
+        self.assertIn("--android-root=kernelsu", ksu_command)
         with self.assertRaises(SystemExit):
             boot_android.parse_arguments(["--root=/some/boot.img"])
 

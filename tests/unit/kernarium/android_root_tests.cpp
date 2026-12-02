@@ -31,11 +31,18 @@ void aRequestThatStatesNothingBootsTheReleasesOwnRamdisk()
     require(rootMode(zeroed) == RootMode::off);
 }
 
-void anyNonzeroWordAsksForTheRootBoot()
+void explicitProviderWordsSelectTheirProviderAndUnknownOnesStayDistinct()
 {
-    require(rootMode(request(1U)) == RootMode::on);
-    require(rootMode(request(2U)) == RootMode::on);
-    require(rootMode(request(0xffffffffU)) == RootMode::on);
+    require(rootMode(request(KERNARIUM_RUNTIME_ANDROID_ROOT_MAGISK)) ==
+            RootMode::magisk);
+    require(rootMode(request(KERNARIUM_RUNTIME_ANDROID_ROOT_KERNELSU)) ==
+            RootMode::kernelsu);
+    require(rootMode(request(3U)) != RootMode::off);
+    require(rootMode(request(3U)) != RootMode::magisk);
+    require(rootMode(request(3U)) != RootMode::kernelsu);
+    require(rootMode(request(0xffffffffU)) != RootMode::off);
+    require(rootMode(request(0xffffffffU)) != RootMode::magisk);
+    require(rootMode(request(0xffffffffU)) != RootMode::kernelsu);
 }
 
 void aRequestThatEndsBeforeTheWordNeverStatesIt()
@@ -62,7 +69,7 @@ void theWordIsFollowedByTheSafeWordAndTheApiIsTheOneThatAddedIt()
             sizeof(kernarium_runtime_boot));
     require(bootSizeBeforeSafeMode ==
             bootSizeBeforeRoot + sizeof(std::uint32_t));
-    require(KERNARIUM_RUNTIME_API_VERSION >= 46U);
+    require(KERNARIUM_RUNTIME_API_VERSION >= 58U);
 }
 
 /* A request of the current layout that states `safe`. */
@@ -128,8 +135,8 @@ int main()
     static constexpr uml::testing::NamedTest tests[] = {
         {"a-request-that-states-nothing-boots-the-releases-own-ramdisk",
          aRequestThatStatesNothingBootsTheReleasesOwnRamdisk},
-        {"any-nonzero-word-asks-for-the-root-boot",
-         anyNonzeroWordAsksForTheRootBoot},
+        {"explicit-provider-words-select-their-provider-and-unknown-ones-stay-distinct",
+         explicitProviderWordsSelectTheirProviderAndUnknownOnesStayDistinct},
         {"a-request-that-ends-before-the-word-never-states-it",
          aRequestThatEndsBeforeTheWordNeverStatesIt},
         {"the-word-is-followed-by-the-safe-word-and-the-api-is-the-one-that-added-it",

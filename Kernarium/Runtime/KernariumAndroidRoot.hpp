@@ -8,24 +8,31 @@
 
 namespace kernarium::androidroot {
 
-/* Whether an Android launch asks for the root boot (runtime API 46): the
- * release's Magisk-patched ramdisk in place of its own. The ramdisk is the
- * release's file and nothing a request names, so a request carries one word. */
+/* Which root provider an Android launch selects (runtime API 46; explicit
+ * provider values in API 58): 0 boots the release's own ramdisk, 1 selects
+ * Magisk (`root/init_boot-magisk.img`), and 2 selects KernelSU
+ * (`ksu/init_boot-ksu.img`). Any other value is preserved so the caller can
+ * reject it as an invalid argument. */
 
 /* What a request states before the word was added to it. */
 inline constexpr std::size_t bootSizeBeforeRoot =
     offsetof(kernarium_runtime_boot, android_root);
 
-/* The mode `boot` asks for: root when its struct_size covers the word and the
- * word is not zero. An older caller, whose request ends before the word, and
- * one that states zero get the release's own ramdisk. */
 [[nodiscard]] inline uml::android::RootMode rootMode(
     const kernarium_runtime_boot& boot) noexcept
 {
-    return boot.struct_size >= bootSizeBeforeRoot + sizeof(boot.android_root) &&
-                   boot.android_root != 0U
-               ? uml::android::RootMode::on
-               : uml::android::RootMode::off;
+    if (boot.struct_size < bootSizeBeforeRoot + sizeof(boot.android_root))
+        return uml::android::RootMode::off;
+    switch (boot.android_root) {
+    case KERNARIUM_RUNTIME_ANDROID_ROOT_OFF:
+        return uml::android::RootMode::off;
+    case KERNARIUM_RUNTIME_ANDROID_ROOT_MAGISK:
+        return uml::android::RootMode::magisk;
+    case KERNARIUM_RUNTIME_ANDROID_ROOT_KERNELSU:
+        return uml::android::RootMode::kernelsu;
+    default:
+        return static_cast<uml::android::RootMode>(boot.android_root);
+    }
 }
 
 /* Whether an Android launch asks for the safe start (runtime API 47): the
