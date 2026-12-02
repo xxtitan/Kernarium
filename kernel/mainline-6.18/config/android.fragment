@@ -250,6 +250,24 @@ CONFIG_SECURITY_SELINUX_DEVELOP=y
 # CONFIG_SECURITY_SMACK is not set
 CONFIG_DEFAULT_SECURITY_SELINUX=y
 CONFIG_LSM="landlock,lockdown,yama,loadpin,safesetid,selinux,ipe,bpf"
+# Built-in KernelSU and SuSFS v2 inline hooks for the optional Android root
+# mode. Every hook stays inert unless the launcher passes
+# androidboot.kernarium.ksu=1; desktop Linux products leave CONFIG_KSU off.
+CONFIG_KSU=y
+# CONFIG_KSU_DEBUG is not set
+# CONFIG_KSU_DISABLE_MANAGER is not set
+# CONFIG_KSU_DISABLE_POLICY is not set
+CONFIG_KSU_SUSFS=y
+CONFIG_KSU_SUSFS_SUS_PATH=y
+CONFIG_KSU_SUSFS_SUS_MOUNT=y
+CONFIG_KSU_SUSFS_SUS_KSTAT=y
+CONFIG_KSU_SUSFS_SPOOF_UNAME=y
+CONFIG_KSU_SUSFS_ENABLE_LOG=y
+CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
+CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
+CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
+CONFIG_KSU_SUSFS_SUS_MAP=y
+CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
 
 # --- Display and input ------------------------------------------------------
 # The Android macOS product exposes one standard single-port console as

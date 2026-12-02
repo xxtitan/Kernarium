@@ -201,7 +201,7 @@ the product sets `sys.use_memfd`, and the recovery image must set it itself.
 Boot keeps RCU grace periods expedited until it completes, as the
 [LineageOS README](../../android/lineage-24/README.md#android-product) states.
 
-Eleven topics in this line's overlay change behavior only when the Android
+Fourteen topics in this line's overlay change behavior only when the Android
 overlay switches them on, or only under Android's SELinux policy. Each stays out
 of the shared series because it depends on the guest OS:
 
@@ -233,6 +233,12 @@ of the shared series because it depends on the guest OS:
 - `CONFIG_CFG80211` and `CONFIG_VIRT_WIFI`: Android's Wi-Fi framework needs an
   nl80211 interface; a desktop guest has no Wi-Fi manager, and the code adds
   about 1.5 MB to `vmlinux` and a phy nothing uses.
+- `CONFIG_KSU` and `CONFIG_KSU_SUSFS` (the KernelSU core, the SuSFS v2 inline
+  hooks, and the `androidboot.kernarium.ksu=1` / `androidboot.kernarium.safe_mode=1`
+  boot gates): Android's optional KernelSU root and hiding stack, tied to
+  Android's init stages, Zygote UID transitions, APK v2 signature checks, and
+  SELinux policy; desktop Linux guests build none of it, and Android boots
+  without `androidboot.kernarium.ksu=1` leave its hooks off.
 
 A game controller of the host reaches the Android guest as a uhid device, which
 the kernel's own driver binds and drives for force feedback: the Android overlay

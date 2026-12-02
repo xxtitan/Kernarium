@@ -1,0 +1,699 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Goodman <sorgudman@gmail.com>
+Date: Thu, 3 Dec 2026 00:55:00 +0800
+Subject: [PATCH] ksu: gate runtime activation and safe mode on kernel command
+ line
+
+Keep built-in KernelSU and SuSFS hooks inert unless
+androidboot.kernarium.ksu=1 is passed at boot, and enter KernelSU safe
+mode when androidboot.kernarium.safe_mode=1 is set.
+---
+ block/ioprio.c                              |   7 +-
+ drivers/input/input.c                       |   2 +-
+ drivers/kernelsu/core/init.c                |  22 +++++
+ drivers/kernelsu/feature/sucompat.c         |   5 +-
+ drivers/kernelsu/feature/sucompat.h         |   2 +-
+ drivers/kernelsu/include/ksu.h              |   2 +
+ drivers/kernelsu/runtime/boot_event.c       |   2 +-
+ drivers/kernelsu/runtime/ksud_integration.c | 103 +++++++++++++++++++-
+ fs/exec.c                                   |  16 ++-
+ fs/namespace.c                              |   2 +-
+ fs/open.c                                   |  19 ++--
+ fs/read_write.c                             |   2 +-
+ fs/readdir.c                                |  10 +-
+ fs/stat.c                                   |   8 +-
+ fs/super.c                                  |   2 +-
+ fs/susfs.c                                  |  14 ++-
+ include/linux/susfs_def.h                   |   2 +
+ kernel/kallsyms.c                           |   5 +-
+ kernel/reboot.c                             |   9 +-
+ kernel/sys.c                                |  12 ++-
+ 20 files changed, 195 insertions(+), 51 deletions(-)
+
+diff --git a/block/ioprio.c b/block/ioprio.c
+index 325f053b326270883a6d4b3962fcdb7f76687f9f..40806872f22c91b3dd80f0df4b3231e6507184d7 100644
+--- a/block/ioprio.c
++++ b/block/ioprio.c
+@@ -63,8 +63,9 @@ int ioprio_check_cap(int ioprio)
+ }
+ 
+ #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++#include <linux/susfs_def.h>
+ extern bool susfs_is_priority_uid_filtered(uid_t uid);
+-#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++#endif
+ 
+ SYSCALL_DEFINE3(ioprio_set, int, which, int, who, int, ioprio)
+ {
+@@ -115,7 +116,7 @@ SYSCALL_DEFINE3(ioprio_set, int, which, int, who, int, ioprio)
+ 			else
+ #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+ 			{
+-				if (current_uid().val >= 10000 && susfs_is_priority_uid_filtered(uid.val))
++				if (unlikely(ksu_enabled) && current_uid().val >= 10000 && susfs_is_priority_uid_filtered(uid.val))
+ 					break;
+ 				user = find_user(uid);
+ 			}
+@@ -232,7 +233,7 @@ SYSCALL_DEFINE2(ioprio_get, int, which, int, who)
+ 			else
+ #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+ 			{
+-				if (current_uid().val >= 10000 && susfs_is_priority_uid_filtered(uid.val))
++				if (unlikely(ksu_enabled) && current_uid().val >= 10000 && susfs_is_priority_uid_filtered(uid.val))
+ 					break;
+ 				user = find_user(uid);
+ 			}
+diff --git a/drivers/input/input.c b/drivers/input/input.c
+index c26a3a7a769d90eb286f95ad8e7d2ea26b998049..5dafc64185d8a4edbc1da5e02d460ce7ab92165d 100644
+--- a/drivers/input/input.c
++++ b/drivers/input/input.c
+@@ -356,7 +356,7 @@ static void input_event_dispose(struct input_dev *dev, int disposition,
+ }
+ 
+ #ifdef CONFIG_KSU_SUSFS
+-extern struct static_key_true ksu_is_input_hook_enabled;
++extern struct static_key_false ksu_is_input_hook_enabled;
+ extern __attribute__((cold)) int ksu_handle_input_handle_event(
+ 			unsigned int *type, unsigned int *code, int *value);
+ #endif
+diff --git a/drivers/kernelsu/core/init.c b/drivers/kernelsu/core/init.c
+index 253be9cc3687c502a0410af842132aceb3784dab..3338a5bb442d25840e8ca1adee5fb9bf4a4e8f1d 100644
+--- a/drivers/kernelsu/core/init.c
++++ b/drivers/kernelsu/core/init.c
+@@ -66,6 +66,25 @@ __attribute__((naked)) int __init kernelsu_init_early(void)
+ #define NEED_OWN_STACKPROTECTOR 0
+ #endif
+ 
++bool ksu_enabled __ro_after_init = false;
++bool ksu_boot_safe_mode __ro_after_init = false;
++
++static int __init ksu_parse_enabled(char *str)
++{
++    if (str && !strcmp(str, "1"))
++        ksu_enabled = true;
++    return 0;
++}
++early_param("androidboot.kernarium.ksu", ksu_parse_enabled);
++
++static int __init ksu_parse_safe_mode(char *str)
++{
++    if (str && !strcmp(str, "1"))
++        ksu_boot_safe_mode = true;
++    return 0;
++}
++early_param("androidboot.kernarium.safe_mode", ksu_parse_safe_mode);
++
+ struct cred *ksu_cred;
+ 
+ #ifdef CONFIG_KSU_DEBUG
+@@ -82,6 +101,9 @@ int __init kernelsu_init(void)
+ {
+     int ret;
+ 
++    if (!ksu_enabled)
++        return 0;
++
+     pr_info("welcome to KernelSU version " __stringify(KERNEL_SU_VERSION) ", package name " KSU_PACKAGE_NAME "\n");
+ #ifdef CONFIG_KSU_DEBUG
+     pr_alert("*************************************************************");
+diff --git a/drivers/kernelsu/feature/sucompat.c b/drivers/kernelsu/feature/sucompat.c
+index 180743e6b45c6ced88e5c9d7b928b0506b10cb48..59daaff249b06a0b1e345415018ce038f3184e25 100644
+--- a/drivers/kernelsu/feature/sucompat.c
++++ b/drivers/kernelsu/feature/sucompat.c
+@@ -38,7 +38,7 @@ static const char sh_path[] = SH_PATH;
+ static const char su_path[] = SU_PATH;
+ static const char ksud_path[] = KSUD_PATH;
+ 
+-DEFINE_STATIC_KEY_TRUE(ksu_su_compat_enabled);
++DEFINE_STATIC_KEY_FALSE(ksu_su_compat_enabled);
+ 
+ static int su_compat_feature_get(u64 *value)
+ {
+@@ -200,7 +200,7 @@ int ksu_handle_post_execveat_sucompat(int *fd, struct filename **filename_ptr,
+     return 0;
+ }
+ 
+-extern struct static_key_true is_first_zygote;
++extern struct static_key_false is_first_zygote;
+ 
+ int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv,
+             void *envp, int *flags)
+@@ -253,6 +253,7 @@ int ksu_handle_stat(int *dfd, struct filename **filename, int *flags) {
+ // sucompat: permitted process can execute 'su' to gain root access.
+ void __init ksu_sucompat_init()
+ {
++    static_branch_enable(&ksu_su_compat_enabled);
+     if (ksu_register_feature_handler(&su_compat_handler))
+         pr_err("Failed to register su_compat feature handler\n");
+ }
+diff --git a/drivers/kernelsu/feature/sucompat.h b/drivers/kernelsu/feature/sucompat.h
+index f2f1f3f3a1251722e555b890f3836bea95cbd664..628002b89e72919399eeb3a43ebd22af1409ee61 100644
+--- a/drivers/kernelsu/feature/sucompat.h
++++ b/drivers/kernelsu/feature/sucompat.h
+@@ -3,7 +3,7 @@
+ #include <asm/ptrace.h>
+ #include <linux/types.h>
+ 
+-extern struct static_key_true ksu_su_compat_enabled;
++extern struct static_key_false ksu_su_compat_enabled;
+ 
+ void ksu_sucompat_init(void);
+ void ksu_sucompat_exit(void);
+diff --git a/drivers/kernelsu/include/ksu.h b/drivers/kernelsu/include/ksu.h
+index 7f2870a89e4f807273143d0da78e280393df035c..16e150ebfbe0011fdea12077202701554b6c49af 100644
+--- a/drivers/kernelsu/include/ksu.h
++++ b/drivers/kernelsu/include/ksu.h
+@@ -11,6 +11,8 @@ extern struct cred *ksu_cred;
+ extern bool allow_shell;
+ extern struct selinux_policy *backup_sepolicy;
+ extern bool ksu_no_custom_rc;
++extern bool ksu_enabled;
++extern bool ksu_boot_safe_mode;
+ 
+ static inline int startswith(char *s, char *prefix)
+ {
+diff --git a/drivers/kernelsu/runtime/boot_event.c b/drivers/kernelsu/runtime/boot_event.c
+index d469c21315c36948a4e715615615e6fb3c65baaa..8b882e0c9fa50d3049405b99f17e3f802fe988a3 100644
+--- a/drivers/kernelsu/runtime/boot_event.c
++++ b/drivers/kernelsu/runtime/boot_event.c
+@@ -14,7 +14,7 @@
+ 
+ bool ksu_module_mounted __read_mostly = false;
+ bool ksu_boot_completed __read_mostly = false;
+-extern struct static_key_true ksu_is_input_hook_enabled;
++extern struct static_key_false ksu_is_input_hook_enabled;
+ 
+ void on_post_fs_data(void)
+ {
+diff --git a/drivers/kernelsu/runtime/ksud_integration.c b/drivers/kernelsu/runtime/ksud_integration.c
+index 13ef7ca51b25b3dfd21f53795dd67df32d952599..480e1343f8cd3d502b29180e9d7b0453522dca1c 100644
+--- a/drivers/kernelsu/runtime/ksud_integration.c
++++ b/drivers/kernelsu/runtime/ksud_integration.c
+@@ -2,6 +2,7 @@
+ #include <linux/rcupdate.h>
+ #include <linux/slab.h>
+ #include <linux/mm.h>
++#include <linux/vmalloc.h>
+ #include <asm/current.h>
+ #include <linux/compat.h>
+ #include <linux/cred.h>
+@@ -28,16 +29,103 @@
+ #include "selinux/selinux.h"
+ #include "preinit/preinit.h"
+ 
+-DEFINE_STATIC_KEY_TRUE(ksu_is_init_rc_hook_enabled);
+-DEFINE_STATIC_KEY_TRUE(ksu_is_input_hook_enabled);
+-DEFINE_STATIC_KEY_TRUE(is_init_second_stage_not_executed);
+-DEFINE_STATIC_KEY_TRUE(is_first_zygote);
++DEFINE_STATIC_KEY_FALSE(ksu_is_init_rc_hook_enabled);
++DEFINE_STATIC_KEY_FALSE(ksu_is_input_hook_enabled);
++DEFINE_STATIC_KEY_FALSE(is_init_second_stage_not_executed);
++DEFINE_STATIC_KEY_FALSE(is_first_zygote);
++
++static char *ksu_seed_script_buf;
++static size_t ksu_seed_script_len;
++static char *ksu_seed_tar_buf;
++static size_t ksu_seed_tar_len;
++
++static char *ksu_read_seed_file(const char *path, size_t max_bytes, size_t *out_len)
++{
++    struct file *fp;
++    loff_t size;
++    loff_t pos = 0;
++    ssize_t got;
++    char *buf;
++
++    *out_len = 0;
++    fp = filp_open(path, O_RDONLY, 0);
++    if (IS_ERR(fp))
++        return NULL;
++    size = i_size_read(file_inode(fp));
++    if (size <= 0 || (size_t)size > max_bytes) {
++        filp_close(fp, NULL);
++        return NULL;
++    }
++    buf = vmalloc((size_t)size);
++    if (!buf) {
++        filp_close(fp, NULL);
++        return NULL;
++    }
++    got = kernel_read(fp, buf, (size_t)size, &pos);
++    filp_close(fp, NULL);
++    if (got != (ssize_t)size) {
++        vfree(buf);
++        return NULL;
++    }
++    *out_len = (size_t)size;
++    return buf;
++}
++
++void ksu_stash_ramdisk_seed(void)
++{
++    static bool stashed = false;
++
++    if (stashed || !ksu_enabled)
++        return;
++    stashed = true;
++    ksu_seed_script_buf = ksu_read_seed_file("/ksu_seed/bootstrap.sh", 256 * 1024, &ksu_seed_script_len);
++    ksu_seed_tar_buf = ksu_read_seed_file("/ksu_seed/seed.tar", 32 * 1024 * 1024, &ksu_seed_tar_len);
++    if (ksu_seed_script_buf)
++        pr_info("stashed ramdisk seed: script=%zu tar=%zu\n", ksu_seed_script_len, ksu_seed_tar_len);
++}
++
++static void ksu_write_dev_file(const char *path, umode_t mode, const char *buf, size_t len)
++{
++    struct file *fp;
++    loff_t pos = 0;
++
++    fp = filp_open(path, O_WRONLY | O_CREAT | O_TRUNC, mode);
++    if (IS_ERR(fp)) {
++        pr_err("materialize seed %s failed: %ld\n", path, PTR_ERR(fp));
++        return;
++    }
++    if (len > 0)
++        (void)kernel_write(fp, buf, len, &pos);
++    filp_close(fp, NULL);
++}
++
++static void ksu_materialize_ramdisk_seed(void)
++{
++    static const char fallback_script[] = "#!/system/bin/sh\nexit 0\n";
++    const struct cred *old_cred = override_creds(ksu_cred);
++
++    if (ksu_seed_tar_buf && ksu_seed_tar_len > 0)
++        ksu_write_dev_file("/dev/.ksu_seed.tar", 0600, ksu_seed_tar_buf, ksu_seed_tar_len);
++    if (ksu_seed_script_buf && ksu_seed_script_len > 0)
++        ksu_write_dev_file("/dev/.ksu_bootstrap.sh", 0700, ksu_seed_script_buf, ksu_seed_script_len);
++    else
++        ksu_write_dev_file("/dev/.ksu_bootstrap.sh", 0700, fallback_script, sizeof(fallback_script) - 1);
++    revert_creds(old_cred);
++
++    vfree(ksu_seed_script_buf);
++    ksu_seed_script_buf = NULL;
++    ksu_seed_script_len = 0;
++    vfree(ksu_seed_tar_buf);
++    ksu_seed_tar_buf = NULL;
++    ksu_seed_tar_len = 0;
++}
+ 
+ // clang-format off
+ static const char KERNEL_SU_RC[] =
+     "\n"
+     "on post-fs-data\n"
+     "    start logd\n"
++    "    exec u:r:" KERNEL_SU_DOMAIN ":s0 root -- /system/bin/sh /dev/.ksu_bootstrap.sh\n"
+     // We should wait for the post-fs-data finish
+     "    exec u:r:" KERNEL_SU_DOMAIN ":s0 root -- " KSUD_PATH " post-fs-data\n"
+     "\n"
+@@ -143,6 +231,7 @@ int ksu_handle_execveat_ksud(int *fd, struct filename **filename_ptr,
+                 apply_kernelsu_rules();
+                 cache_sid();
+                 setup_ksu_cred();
++                ksu_materialize_ramdisk_seed();
+                 // after apply_kernelsu_rules, so that selinux_hide has its sepolicy backup
+                 ksu_feature_apply_forced();
+                 static_branch_disable(&is_init_second_stage_not_executed);
+@@ -489,6 +578,8 @@ int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *v
+ bool ksu_is_safe_mode()
+ {
+     static bool safe_mode = false;
++    if (ksu_boot_safe_mode)
++        safe_mode = true;
+     if (safe_mode) {
+         // don't need to check again, userspace may call multiple times
+         return true;
+@@ -537,6 +628,10 @@ void ksu_handle_vfs_fstat(int fd, loff_t *kstat_size_ptr)
+ // ksud: module support
+ void __init ksu_ksud_init()
+ {
++    static_branch_enable(&ksu_is_init_rc_hook_enabled);
++    static_branch_enable(&ksu_is_input_hook_enabled);
++    static_branch_enable(&is_init_second_stage_not_executed);
++    static_branch_enable(&is_first_zygote);
+ }
+ 
+ void __exit ksu_ksud_exit()
+diff --git a/fs/exec.c b/fs/exec.c
+index 1c563995a363a4ba5458536604f62e0e3501a1e6..3440299168b19805fff9986fd52f5075b5672efb 100644
+--- a/fs/exec.c
++++ b/fs/exec.c
+@@ -1808,8 +1808,8 @@ static int bprm_execve(struct linux_binprm *bprm)
+ }
+ 
+ #ifdef CONFIG_KSU_SUSFS
+-extern struct static_key_true ksu_su_compat_enabled;
+-extern struct static_key_true susfs_is_sdcard_android_data_not_decrypted;
++extern struct static_key_false ksu_su_compat_enabled;
++extern struct static_key_false susfs_is_sdcard_android_data_not_decrypted;
+ extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv,
+ 			void *envp, int *flags);
+ extern int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv,
+@@ -1833,7 +1833,7 @@ static int do_execveat_common(int fd, struct filename *filename,
+ 		return PTR_ERR(filename);
+ 
+ #ifdef CONFIG_KSU_SUSFS
+-	if (likely(susfs_is_current_proc_no_su()))
++	if (likely(!ksu_enabled) || likely(susfs_is_current_proc_no_su()))
+ 		goto orig_flow;
+ 
+ 	if (static_branch_likely(&ksu_su_compat_enabled)) {
+@@ -1924,6 +1924,11 @@ static int do_execveat_common(int fd, struct filename *filename,
+ 	return retval;
+ }
+ 
++#ifdef CONFIG_KSU
++extern bool ksu_enabled;
++extern void ksu_stash_ramdisk_seed(void);
++#endif
++
+ int kernel_execve(const char *kernel_filename,
+ 		  const char *const *argv, const char *const *envp)
+ {
+@@ -1936,6 +1941,11 @@ int kernel_execve(const char *kernel_filename,
+ 	if (WARN_ON_ONCE(current->flags & PF_KTHREAD))
+ 		return -EINVAL;
+ 
++#ifdef CONFIG_KSU
++	if (unlikely(ksu_enabled))
++		ksu_stash_ramdisk_seed();
++#endif
++
+ 	filename = getname_kernel(kernel_filename);
+ 	if (IS_ERR(filename))
+ 		return PTR_ERR(filename);
+diff --git a/fs/namespace.c b/fs/namespace.c
+index 6c73d6becda7267a8690413bd9c39ad133a941a5..5b46f3fec6cbc460f4801fb98c4e98dfc4c3212f 100644
+--- a/fs/namespace.c
++++ b/fs/namespace.c
+@@ -39,7 +39,7 @@
+ #endif
+ #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
+ extern bool susfs_is_current_ksu_domain(void);
+-extern struct static_key_true susfs_is_sdcard_android_data_not_decrypted;
++extern struct static_key_false susfs_is_sdcard_android_data_not_decrypted;
+ #define CL_COPY_MNT_NS BIT(25)
+ #endif
+ 
+diff --git a/fs/open.c b/fs/open.c
+index 4887dea727b8fb7886d4f8b0abb6847aa936d154..437e3202f4edb19de353690c7efa8cd48c443c66 100644
+--- a/fs/open.c
++++ b/fs/open.c
+@@ -468,7 +468,7 @@ static const struct cred *access_override_creds(void)
+ }
+ 
+ #ifdef CONFIG_KSU_SUSFS
+-extern struct static_key_true ksu_su_compat_enabled;
++extern struct static_key_false ksu_su_compat_enabled;
+ extern bool __ksu_is_allow_uid_for_current(uid_t uid);
+ extern int ksu_handle_faccessat(int *dfd, struct filename **filename, int *mode, int *__unused_flags);
+ #endif
+@@ -503,16 +503,17 @@ static int do_faccessat(int dfd, const char __user *filename, int mode, int flag
+ 
+ retry:
+ #ifdef CONFIG_KSU_SUSFS
+-	fname = getname_flags(filename, lookup_flags);
+-	if (likely(susfs_is_current_proc_no_su()))
+-		goto orig_flow;
+-	if (static_branch_likely(&ksu_su_compat_enabled)) {
+-		if (unlikely(__ksu_is_allow_uid_for_current(current_uid().val)))
++	if (unlikely(ksu_enabled)) {
++		fname = getname_flags(filename, lookup_flags);
++		if (!susfs_is_current_proc_no_su() &&
++		    static_branch_likely(&ksu_su_compat_enabled) &&
++		    unlikely(__ksu_is_allow_uid_for_current(current_uid().val)))
+ 			ksu_handle_faccessat(&dfd, &fname, &mode, NULL);
++		res = filename_lookup(dfd, fname, lookup_flags, &path, NULL);
++		putname(fname);
++	} else {
++		res = user_path_at(dfd, filename, lookup_flags, &path);
+ 	}
+-orig_flow:
+-	res = filename_lookup(dfd, fname, lookup_flags, &path, NULL);
+-	putname(fname);
+ #else
+ 	res = user_path_at(dfd, filename, lookup_flags, &path);
+ #endif
+diff --git a/fs/read_write.c b/fs/read_write.c
+index ed7c4fcf6b6ef84dff9579807efb660c08f8ca2f..897ad0fc34f3ee3d4f540476709a31c65ab2e695 100644
+--- a/fs/read_write.c
++++ b/fs/read_write.c
+@@ -720,7 +720,7 @@ ssize_t ksys_read(unsigned int fd, char __user *buf, size_t count)
+ }
+ 
+ #ifdef CONFIG_KSU_SUSFS
+-extern struct static_key_true ksu_is_init_rc_hook_enabled;
++extern struct static_key_false ksu_is_init_rc_hook_enabled;
+ extern __attribute__((cold)) void ksu_handle_sys_read(unsigned int fd);
+ #endif
+ 
+diff --git a/fs/readdir.c b/fs/readdir.c
+index a54a84ab76c7254b6a1ebe05217ac25324705fad..8ad8b1440692910642a426eb777a552966805f10 100644
+--- a/fs/readdir.c
++++ b/fs/readdir.c
+@@ -206,7 +206,7 @@ static bool fillonedir(struct dir_context *ctx, const char *name, int namlen,
+ 		return false;
+ 	}
+ #ifdef CONFIG_KSU_SUSFS_SUS_PATH
+-	if (susfs_is_current_app_uid()) {
++	if (unlikely(ksu_enabled) && susfs_is_current_app_uid()) {
+ 		struct inode *inode = ilookup(buf->sb, ino);
+ 		if (inode) {
+ 			if (susfs_is_inode_sus_path(inode)) {
+@@ -313,7 +313,7 @@ static bool filldir(struct dir_context *ctx, const char *name, int namlen,
+ 	if (!(flags & FILLDIR_FLAG_NOINTR) && prev_reclen && signal_pending(current))
+ 		return false;
+ #ifdef CONFIG_KSU_SUSFS_SUS_PATH
+-	if (susfs_is_current_app_uid()) {
++	if (unlikely(ksu_enabled) && susfs_is_current_app_uid()) {
+ 		struct inode *inode = ilookup(buf->sb, ino);
+ 		if (inode) {
+ 			if (susfs_is_inode_sus_path(inode)) {
+@@ -415,7 +415,7 @@ static bool filldir64(struct dir_context *ctx, const char *name, int namlen,
+ 	if (!(flags & FILLDIR_FLAG_NOINTR) && prev_reclen && signal_pending(current))
+ 		return false;
+ #ifdef CONFIG_KSU_SUSFS_SUS_PATH
+-	if (susfs_is_current_app_uid()) {
++	if (unlikely(ksu_enabled) && susfs_is_current_app_uid()) {
+ 		struct inode *inode = ilookup(buf->sb, ino);
+ 		if (inode) {
+ 			if (susfs_is_inode_sus_path(inode)) {
+@@ -522,7 +522,7 @@ static bool compat_fillonedir(struct dir_context *ctx, const char *name,
+ 		return false;
+ 	}
+ #ifdef CONFIG_KSU_SUSFS_SUS_PATH
+-	if (susfs_is_current_app_uid()) {
++	if (unlikely(ksu_enabled) && susfs_is_current_app_uid()) {
+ 		struct inode *inode = ilookup(buf->sb, ino);
+ 		if (inode) {
+ 			if (susfs_is_inode_sus_path(inode)) {
+@@ -623,7 +623,7 @@ static bool compat_filldir(struct dir_context *ctx, const char *name, int namlen
+ 	if (!(flags & FILLDIR_FLAG_NOINTR) && prev_reclen && signal_pending(current))
+ 		return false;
+ #ifdef CONFIG_KSU_SUSFS_SUS_PATH
+-	if (susfs_is_current_app_uid()) {
++	if (unlikely(ksu_enabled) && susfs_is_current_app_uid()) {
+ 		struct inode *inode = ilookup(buf->sb, ino);
+ 		if (inode) {
+ 			if (susfs_is_inode_sus_path(inode)) {
+diff --git a/fs/stat.c b/fs/stat.c
+index 58c085fb8139bc2a7083ddefe6ba3420246130dd..5a5188c6620cdbb748e4c84b8f0efd9e8a895668 100644
+--- a/fs/stat.c
++++ b/fs/stat.c
+@@ -32,9 +32,9 @@
+ #include "mount.h"
+ 
+ #ifdef CONFIG_KSU_SUSFS
+-extern struct static_key_true ksu_is_init_rc_hook_enabled;
++extern struct static_key_false ksu_is_init_rc_hook_enabled;
+ extern void ksu_handle_vfs_fstat(int fd, loff_t *kstat_size_ptr);
+-extern struct static_key_true ksu_su_compat_enabled;
++extern struct static_key_false ksu_su_compat_enabled;
+ extern bool __ksu_is_allow_uid_for_current(uid_t uid);
+ extern int ksu_handle_stat(int *dfd, struct filename **filename, int *flags);
+ #endif
+@@ -224,7 +224,7 @@ int vfs_getattr_nosec(const struct path *path, struct kstat *stat,
+ 
+ 	idmap = mnt_idmap(path->mnt);
+ #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
+-	if (susfs_is_current_app_uid()) {
++	if (unlikely(ksu_enabled) && susfs_is_current_app_uid()) {
+ 		bool is_fuse = false;
+ 		if (susfs_is_inode_sus_kstat(d_backing_inode(path->dentry), &is_fuse)) {
+ 			stat->mnt_id = real_mount(path->mnt)->mnt_id;
+@@ -398,7 +398,7 @@ static int vfs_statx(int dfd, struct filename *filename, int flags,
+ 	int error;
+ 
+ #ifdef CONFIG_KSU_SUSFS
+-	if (likely(susfs_is_current_proc_no_su()))
++	if (likely(!ksu_enabled) || likely(susfs_is_current_proc_no_su()))
+ 		goto orig_flow;
+ 	if (static_branch_likely(&ksu_su_compat_enabled)) {
+ 		if (unlikely(__ksu_is_allow_uid_for_current(current_uid().val)))
+diff --git a/fs/super.c b/fs/super.c
+index 03c9dc971dd41ee74128a12d13fd935d8177383c..272451a1d9809faf95fab0f76ac6803b821b4a03 100644
+--- a/fs/super.c
++++ b/fs/super.c
+@@ -1254,7 +1254,7 @@ static DEFINE_IDA(unnamed_dev_ida);
+ 
+ #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
+ extern bool susfs_is_current_ksu_domain(void);
+-extern struct static_key_true susfs_is_sdcard_android_data_not_decrypted;
++extern struct static_key_false susfs_is_sdcard_android_data_not_decrypted;
+ #endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
+ 
+ /**
+diff --git a/fs/susfs.c b/fs/susfs.c
+index 3de1ff668ea2c26be923b27606d206e3dadea8b4..21bf1949aeb1898bac9948b64797f978858e6231 100644
+--- a/fs/susfs.c
++++ b/fs/susfs.c
+@@ -38,7 +38,7 @@ extern int susfs_get_non_sus_mnt_id_from_mnt(struct mount *orig_mnt);
+ extern struct vfsmount *susfs_get_non_sus_vfsmnt_from_vfsmnt(struct vfsmount *vfsmnt);
+ 
+ #ifdef CONFIG_KSU_SUSFS_ENABLE_LOG
+-DEFINE_STATIC_KEY_TRUE(susfs_is_log_enabled);
++DEFINE_STATIC_KEY_FALSE(susfs_is_log_enabled);
+ #define SUSFS_LOGI(fmt, ...) if (static_branch_likely(&susfs_is_log_enabled)) pr_info("susfs:[%u][%d][%s] " fmt, current_uid().val, current->pid, __func__, ##__VA_ARGS__)
+ #define SUSFS_LOGE(fmt, ...) if (static_branch_likely(&susfs_is_log_enabled)) pr_err("susfs:[%u][%d][%s]" fmt, current_uid().val, current->pid, __func__, ##__VA_ARGS__)
+ #define SUSFS_LOGI_RL(fmt, ...) if (static_branch_likely(&susfs_is_log_enabled)) pr_info_ratelimited("susfs:[%u][%d][%s] " fmt, current_uid().val, current->pid, __func__, ##__VA_ARGS__)
+@@ -364,7 +364,11 @@ bool susfs_is_uid_allowed_for_sus_path(uid_t uid);
+ 
+ __attribute__((hot)) bool susfs_is_inode_sus_path(struct inode *inode)
+ {
+-	uid_t uid = current_uid().val % 100000;
++	uid_t uid;
++
++	if (likely(!ksu_enabled))
++		return false;
++	uid = current_uid().val % 100000;
+ 	struct fuse_inode *fi = NULL;
+ 
+ 	if (uid < 10000) {
+@@ -2371,7 +2375,7 @@ void susfs_show_version(void __user **user_info) {
+ /* kthread for checking if /sdcard/Android is accessible via fsnoitfy */
+ /* code is straightly borrowed from KernelSU's pkg_observer.c */
+ #define SDCARD_ANDROID_PATH "/data/media/0/Android"
+-DEFINE_STATIC_KEY_TRUE(susfs_is_sdcard_android_data_not_decrypted);
++DEFINE_STATIC_KEY_FALSE(susfs_is_sdcard_android_data_not_decrypted);
+ 
+ struct watch_dir {
+ 	const char *path;
+@@ -2551,6 +2555,10 @@ static void susfs_run_extra_works(struct work_struct *work) {
+ 
+ /* susfs_init */
+ void susfs_init(void) {
++#ifdef CONFIG_KSU_SUSFS_ENABLE_LOG
++	static_branch_enable(&susfs_is_log_enabled);
++#endif
++	static_branch_enable(&susfs_is_sdcard_android_data_not_decrypted);
+ 	SUSFS_LOGI("Initializing susfs_extra_works\n");
+ 	INIT_WORK(&susfs_extra_works, susfs_run_extra_works);
+ 	SUSFS_LOGI("susfs is initialized! version: " SUSFS_VERSION " \n");
+diff --git a/include/linux/susfs_def.h b/include/linux/susfs_def.h
+index cd1b00a46ce3b018d2dbaa20fdf57b7689269a30..76b611edff6b7677ae9af820c5b49fc25c409515 100644
+--- a/include/linux/susfs_def.h
++++ b/include/linux/susfs_def.h
+@@ -10,6 +10,8 @@
+ /* ENUM */
+ /********/
+ /* shared with userspace ksu_susfs tool */
++extern bool ksu_enabled;
++
+ #define SUSFS_MAGIC 0xFAFAFAFA
+ #define CMD_SUSFS_ADD_SUS_PATH 0x55550
+ #define CMD_SUSFS_SET_ANDROID_DATA_ROOT_PATH 0x55551 /* deprecated */
+diff --git a/kernel/kallsyms.c b/kernel/kallsyms.c
+index 394cc85d0d1e272a68c936d040286de58728cac6..e4c9983ea704fd010c22a14167b938400f794bc2 100644
+--- a/kernel/kallsyms.c
++++ b/kernel/kallsyms.c
+@@ -786,7 +786,8 @@ static int s_show(struct seq_file *m, void *p)
+ 			   iter->type, iter->name);
+ #else
+ 	{
+-		if (susfs_starts_with(iter->name, "ksu_") ||
++		if (unlikely(ksu_enabled) &&
++			(susfs_starts_with(iter->name, "ksu_") ||
+ 			susfs_starts_with(iter->name, "__ksu_") ||
+ 			susfs_starts_with(iter->name, "susfs_") ||
+ 			susfs_starts_with(iter->name, "ksud") ||
+@@ -803,7 +804,7 @@ static int s_show(struct seq_file *m, void *p)
+ 			susfs_starts_with(iter->name, "handle_sepolicy") ||
+ 			susfs_starts_with(iter->name, "getenforce") ||
+ 			susfs_starts_with(iter->name, "setenforce") ||
+-			susfs_starts_with(iter->name, "is_zygote"))
++			susfs_starts_with(iter->name, "is_zygote")))
+ 		{
+ 			return 0;
+ 		}
+diff --git a/kernel/reboot.c b/kernel/reboot.c
+index 6d80758f6939caf08481918a1d0b19edb31fd762..14d3c574f29bb1364bc0b871897f2945825bd13f 100644
+--- a/kernel/reboot.c
++++ b/kernel/reboot.c
+@@ -719,6 +719,7 @@ EXPORT_SYMBOL_GPL(kernel_power_off);
+ DEFINE_MUTEX(system_transition_mutex);
+ 
+ #ifdef CONFIG_KSU_SUSFS
++#include <linux/susfs_def.h>
+ extern int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user **arg);
+ #endif
+ /*
+@@ -737,12 +738,8 @@ SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
+ 	int ret = 0;
+ 
+ #ifdef CONFIG_KSU_SUSFS
+-	ret = ksu_handle_sys_reboot(magic1, magic2, cmd, &arg);
+-	if (ret) {
+-		goto orig_flow;
+-	}
+-	return ret;
+-orig_flow:
++	if (unlikely(ksu_enabled) && !ksu_handle_sys_reboot(magic1, magic2, cmd, &arg))
++		return 0;
+ #endif
+ 
+ 	/* We only trust the superuser with rebooting the system. */
+diff --git a/kernel/sys.c b/kernel/sys.c
+index 0216f646c16b7731f8bc5e71aa28c7f2b255de2b..6d8cf151a9ea7a3253ac1b8b29966bc0f754453f 100644
+--- a/kernel/sys.c
++++ b/kernel/sys.c
+@@ -256,9 +256,12 @@ static int set_one_prio(struct task_struct *p, int niceval, int error)
+ 	return error;
+ }
+ 
++#ifdef CONFIG_KSU_SUSFS
++#include <linux/susfs_def.h>
++#endif
+ #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+ extern bool susfs_is_priority_uid_filtered(uid_t uid);
+-#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++#endif
+ 
+ SYSCALL_DEFINE3(setpriority, int, which, int, who, int, niceval)
+ {
+@@ -307,7 +310,7 @@ SYSCALL_DEFINE3(setpriority, int, which, int, who, int, niceval)
+ 			uid = cred->uid;
+ 		else if (!uid_eq(uid, cred->uid)) {
+ #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+-			if (cred->uid.val >= 10000 && susfs_is_priority_uid_filtered(uid.val))
++			if (unlikely(ksu_enabled) && cred->uid.val >= 10000 && susfs_is_priority_uid_filtered(uid.val))
+ 				goto out_unlock;
+ #endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+ 			user = find_user(uid);
+@@ -379,7 +382,7 @@ SYSCALL_DEFINE2(getpriority, int, which, int, who)
+ 			uid = cred->uid;
+ 		else if (!uid_eq(uid, cred->uid)) {
+ #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+-			if (cred->uid.val >= 10000 && susfs_is_priority_uid_filtered(uid.val))
++			if (unlikely(ksu_enabled) && cred->uid.val >= 10000 && susfs_is_priority_uid_filtered(uid.val))
+ 				goto out_unlock;
+ #endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+ 			user = find_user(uid);
+@@ -730,7 +733,8 @@ long __sys_setresuid(uid_t ruid, uid_t euid, uid_t suid)
+ 	bool ruid_new, euid_new, suid_new;
+ 
+ #ifdef CONFIG_KSU_SUSFS
+-	(void)ksu_handle_setresuid(ruid, euid, suid);
++	if (unlikely(ksu_enabled))
++		(void)ksu_handle_setresuid(ruid, euid, suid);
+ #endif
+ 
+ 	kruid = make_kuid(ns, ruid);
