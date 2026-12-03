@@ -1040,12 +1040,14 @@ channel reads at most once
   `dumpsys media_session` reader that reaches only the media button session) is
   for tests. The opt-in `MediaBackgroundGuestTests` run a real guest through the
   edges ([`docs/testing.md`](../docs/testing.md)).
-- **No Google apps, on purpose.** The boot screen of a new installation's
+- **No Google apps, on purpose.** When the bundled release carries no
+  `gapps/manifest.json` companion record, the boot screen of a new installation's
   first Android boot (a first start, and the retry of one that ended before
-  Android booted) carries a panel saying that Android has no Google apps.
-  Every presentation of Send feedback opens with a line that answers the same
+  Android booted) carries a panel saying that Android has no Google apps, and
+  every presentation of Send feedback opens with a line that answers the same
   question in place, closed; closing it takes it away from that presentation
-  alone, and nothing about it is kept. Their strings are the only ones that
+  alone, and nothing about it is kept. When `gapps/manifest.json` is carried,
+  both notices stay hidden. Their strings are the only ones that
   name Google, which `scripts/localization.py` allows by key.
 - **Slow start.** A start still on the boot screen after three minutes
   (`SlowStart`; eight for a guest's first start and the first start after an

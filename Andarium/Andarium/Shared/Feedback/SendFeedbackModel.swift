@@ -107,6 +107,7 @@ final class SendFeedbackModel {
         scopes = SendFeedbackScopes(system: app.feedbackServices.files)
         form = SendFeedbackForm(mailAvailable: app.feedbackServices.canSendMail(), running: app.virtualMachineRuns)
         installMethod = app.feedbackServices.installPreference.method
+        showsNoGoogleLine = !app.releaseCarriesGapps
     }
 
     deinit {

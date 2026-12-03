@@ -255,7 +255,9 @@ struct BootView: View {
             }
 
             // Last, below every sentence the boot says of itself.
-            if NoGoogleNotice.showsOnBoot(kind, firstBootPending: model.bootStartedUnfinished) {
+            if NoGoogleNotice.showsOnBoot(
+                kind, firstBootPending: model.bootStartedUnfinished, carriesGapps: model.releaseCarriesGapps
+            ) {
                 NoGoogleBootNote()
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)

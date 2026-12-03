@@ -277,6 +277,9 @@ final class AppModel {
     /// turns (a folding iPhone's inner display) the host drives the guest
     /// instead. Set once, when the model is made (`AppEntry`).
     var followsDeviceOrientation = false
+    /// Whether the bundled release carries the companion GApps manifest, in
+    /// which case the no-Google-apps notices stay hidden.
+    var releaseCarriesGapps = false
     /// What the system says of the folding display the scene is on (the iPhone
     /// Duo); nil on every device that reports no hinge, which keeps every
     /// layout it has. The scene's root reads it (`FoldSceneReader`) and the

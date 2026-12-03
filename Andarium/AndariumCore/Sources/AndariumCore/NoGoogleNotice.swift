@@ -16,9 +16,21 @@ import Foundation
 /// Send feedback is there, closed, whenever the sheet opens; closing it takes
 /// it away from that sheet alone, and nothing about it is kept.
 public enum NoGoogleNotice {
+    /// Relative path of the companion GApps manifest inside a staged system directory.
+    public static let gappsManifest = "gapps/manifest.json"
+
+    /// Whether the staged system directory `folder` carries the companion GApps manifest.
+    public static func carriesGapps(in folder: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        let path = folder.appendingPathComponent(gappsManifest).path
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && !isDirectory.boolValue
+    }
+
     /// Whether the boot screen of a start of this kind carries the panel.
     /// `firstBootPending` is the guest's record when the start began.
-    public static func showsOnBoot(_ kind: BootKind, firstBootPending: Bool) -> Bool {
-        kind == .firstStart || (kind == .normal && firstBootPending)
+    public static func showsOnBoot(
+        _ kind: BootKind, firstBootPending: Bool, carriesGapps: Bool = false
+    ) -> Bool {
+        !carriesGapps && (kind == .firstStart || (kind == .normal && firstBootPending))
     }
 }

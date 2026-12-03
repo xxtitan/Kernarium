@@ -78,8 +78,12 @@ struct AppEntry {
         // A UI test of the hardware keyboard and mouse opens the session with
         // no guest behind it.
         if InputProbeLaunch.requested(in: environment) {
-            return Self.makeInputProbeModel(
+            let probe = Self.makeInputProbeModel(
                 host: host, version: version, environment: environment, screenArea: launch.screenArea)
+            if let systemFolder {
+                probe.releaseCarriesGapps = NoGoogleNotice.carriesGapps(in: systemFolder)
+            }
+            return probe
         }
 
         var problem: String?
@@ -252,6 +256,7 @@ struct AppEntry {
             runtime.bluetoothOffered = carried?.bootOptions.bluetooth == true
             // A release that names `edges` takes the screen's shape at boot: the start tells it (`AppModel.edgesToldAtBoot`).
             model.releaseTakesEdgesAtBoot = carried?.bootOptions.edges == true
+            model.releaseCarriesGapps = carried?.carriesGapps == true
             // The boot that told it and did not reach Android's completion is remembered across a relaunch.
             model.edgesBootMarker = model.releaseTakesEdgesAtBoot
                 ? PauseMarker(url: markerDirectory.appendingPathComponent("edges-boot.json")) : nil
@@ -639,6 +644,8 @@ enum SystemFolder {
         var root: RootRelease?
         /// What the manifest says a start can take beyond the ordinary one.
         var bootOptions = ReleaseBootOptions()
+        /// Whether the staged system directory carries the companion GApps manifest.
+        var carriesGapps = false
     }
 
     static func release(in folder: URL) throws -> Release {
@@ -660,6 +667,7 @@ enum SystemFolder {
         let manifestData = try Data(contentsOf: folder.appendingPathComponent(manifest))
         return Release(
             identity: identity, root: RootRelease.carried(in: folder, manifest: manifestData),
-            bootOptions: ReleaseBootOptions(manifest: manifestData))
+            bootOptions: ReleaseBootOptions(manifest: manifestData),
+            carriesGapps: NoGoogleNotice.carriesGapps(in: folder))
     }
 }
