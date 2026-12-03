@@ -538,9 +538,9 @@ def build_patched_boot_image(stock: bytes, payloads: PinnedPayloads, error: Erro
     out += compressed
     if len(out) % android_image.BOOT_PAGE_SIZE:
         out += b"\0" * (android_image.BOOT_PAGE_SIZE - (len(out) % android_image.BOOT_PAGE_SIZE))
-    if len(out) > len(stock):
+    if len(out) > MAX_ARCHIVE_FILE:
         raise error(
-            f"the KernelSU init_boot image ({len(out)} bytes) exceeds the stock init_boot partition ({len(stock)} bytes)"
+            f"the KernelSU init_boot image ({len(out)} bytes) exceeds the maximum companion boot image size ({MAX_ARCHIVE_FILE} bytes)"
         )
     return bytes(out)
 
@@ -979,7 +979,7 @@ def verify_against_release(
     stock = magisk_image.read_partition(disk, layout, "init_boot", error)
 
     _, manifest, contents = check_ksu_directory(
-        ksu_dir, error, pin=pin, accepted=accepted, image_limit=len(stock)
+        ksu_dir, error, pin=pin, accepted=accepted, image_limit=MAX_ARCHIVE_FILE
     )
     if manifest["release_id"] != release_manifest.get("release_id"):
         raise error("the KernelSU manifest names another release_id than the release")
