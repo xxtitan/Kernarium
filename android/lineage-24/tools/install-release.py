@@ -15,6 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools/aot"))
 
+import gapps_image  # noqa: E402
 import ksu_image  # noqa: E402
 import release_artifact  # noqa: E402
 from release_common import (  # noqa: E402
@@ -73,6 +74,16 @@ def main() -> None:
             "beside the releases, in the ksu directory of the destination root's parent"
         ),
     )
+    parser.add_argument(
+        "--gapps-artifact",
+        type=Path,
+        help=(
+            "a MindTheGapps companion artifact built from this release "
+            "(android/lineage-24/tools/gapps-system.py); checked against the release "
+            "before it is installed, then installed beside the releases, in the gapps "
+            "directory of the destination root's parent"
+        ),
+    )
     args = parser.parse_args()
 
     reject_nonlocal_syntax(args.source)
@@ -82,7 +93,13 @@ def main() -> None:
 
     android_root = Path(__file__).resolve().parents[1]
     if args.print_acceptance:
-        if args.destination_root or args.acceptance or args.aot_artifact or args.ksu_artifact:
+        if (
+            args.destination_root
+            or args.acceptance
+            or args.aot_artifact
+            or args.ksu_artifact
+            or args.gapps_artifact
+        ):
             fail("--print-acceptance takes only --source")
         text = render_acceptance(load_manifest(source))
         with tempfile.TemporaryDirectory(prefix="print-acceptance.") as scratch:
@@ -150,6 +167,22 @@ def main() -> None:
         ksu_image.verify_against_release(
             ksu_artifact, source, lambda msg: fail(f"KernelSU artifact: {msg}"), accepted=ksu_accepted
         )
+    gapps_artifact = None
+    gapps_accepted = None
+    if args.gapps_artifact is not None:
+        gapps_artifact = args.gapps_artifact
+        if not gapps_artifact.is_absolute():
+            gapps_artifact = (Path.cwd() / gapps_artifact).resolve()
+        accepted_gapps_path = android_root / "metadata/accepted-gapps.env"
+        if accepted_gapps_path.is_file():
+            candidate_gapps = gapps_image.read_accepted(
+                accepted_gapps_path, lambda msg: fail(f"GApps artifact: {msg}")
+            )
+            if candidate_gapps["LINEAGE24_ACCEPTED_GAPPS_RELEASE_ID"] == manifest["release_id"]:
+                gapps_accepted = candidate_gapps
+        gapps_image.verify_against_release(
+            gapps_artifact, source, lambda msg: fail(f"GApps artifact: {msg}"), accepted=gapps_accepted
+        )
     destination_root.mkdir(parents=True, exist_ok=True)
     if destination_root.is_symlink():
         fail("destination root must not be a symlink")
@@ -208,6 +241,30 @@ def main() -> None:
             shutil.rmtree(ksu_parent, ignore_errors=True)
             raise
         print(f"installed KernelSU artifact: {ksu_dest}")
+    if gapps_artifact is not None:
+        gapps_root = destination_root.parent / "gapps"
+        gapps_root.mkdir(parents=True, exist_ok=True)
+        if gapps_root.is_symlink():
+            fail("GApps destination root must not be a symlink")
+        gapps_dest = gapps_root / manifest["directory_name"]
+        if gapps_dest.exists() or gapps_dest.is_symlink():
+            fail("GApps artifact is already installed")
+        gapps_parent = Path(tempfile.mkdtemp(prefix=f".{manifest['directory_name']}.", dir=gapps_root))
+        gapps_stage = gapps_parent / manifest["directory_name"]
+        gapps_stage.mkdir()
+        try:
+            for item in sorted(gapps_artifact.iterdir()):
+                shutil.copyfile(item, gapps_stage / item.name, follow_symlinks=False)
+                shutil.copymode(item, gapps_stage / item.name, follow_symlinks=False)
+            gapps_image.verify_against_release(
+                gapps_stage, destination, lambda msg: fail(f"GApps artifact: {msg}"), accepted=gapps_accepted
+            )
+            os.replace(gapps_stage, gapps_dest)
+            gapps_parent.rmdir()
+        except BaseException:
+            shutil.rmtree(gapps_parent, ignore_errors=True)
+            raise
+        print(f"installed GApps artifact: {gapps_dest}")
 
 
 if __name__ == "__main__":

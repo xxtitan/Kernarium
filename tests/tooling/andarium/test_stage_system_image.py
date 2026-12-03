@@ -183,6 +183,8 @@ def make_checkout(
         "android/lineage-24/tools/magisk_image.py", "android/lineage-24/tools/android_image.py",
         "android/lineage-24/tools/ksu_image.py", "android/lineage-24/tools/ksu-boot.py",
         "android/lineage-24/tools/verify-ksu-boot.py", "android/lineage-24/metadata/kernelsu.env",
+        "android/lineage-24/tools/gapps_image.py", "android/lineage-24/tools/gapps-system.py",
+        "android/lineage-24/tools/verify-gapps-system.py", "android/lineage-24/metadata/gapps.env",
     ):
         (root / relative).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(REPOSITORY / relative, root / relative)

@@ -607,3 +607,11 @@ uml_add_tooling_test(
         ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_camera_layouts.py
     LABELS android
     TIMEOUT 30)
+
+uml_add_tooling_test(
+    NAME lineage24-gapps-system
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_gapps_system.py
+        --source-root ${PROJECT_SOURCE_DIR}
+    LABELS android;audit
+    TIMEOUT 180)

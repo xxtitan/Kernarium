@@ -59,11 +59,16 @@ KSU_BUILDER = ROOT / "android/lineage-24/tools/ksu-boot.py"
 KSU_VERIFIER = ROOT / "android/lineage-24/tools/verify-ksu-boot.py"
 DEFAULT_KSU_ACCEPTANCE = ROOT / "android/lineage-24/metadata/accepted-ksu.env"
 DEFAULT_KSU_ROOT = ROOT / ".build/android/ksu"
+GAPPS_BUILDER = ROOT / "android/lineage-24/tools/gapps-system.py"
+GAPPS_VERIFIER = ROOT / "android/lineage-24/tools/verify-gapps-system.py"
+DEFAULT_GAPPS_ACCEPTANCE = ROOT / "android/lineage-24/metadata/accepted-gapps.env"
+DEFAULT_GAPPS_ROOT = ROOT / ".build/android/gapps"
 for _tools in (ROOT / "kernel/common/artifacts", ROOT / "android/lineage-24/tools", ROOT / "tools/aot",
                Path(__file__).resolve().parent):
     if str(_tools) not in sys.path:
         sys.path.insert(0, str(_tools))
 import contract_checks  # noqa: E402
+import gapps_image  # noqa: E402
 import ksu_image  # noqa: E402
 import magisk_image  # noqa: E402
 import runtime_release_identity  # noqa: E402
@@ -257,6 +262,69 @@ def verify_ksu_files(staged: Path) -> None:
     if verified.returncode != 0:
         detail = (verified.stderr.strip() or verified.stdout.strip()).splitlines()
         raise StageError(f"the staged KernelSU files do not verify: {detail[-1] if detail else 'no reason given'}")
+
+
+def verify_gapps_files(staged: Path, release: Path | None = None) -> None:
+    cmd = [sys.executable, "-B", str(GAPPS_VERIFIER), "--system", str(staged)]
+    if release is not None:
+        cmd += ["--release", str(release)]
+    verified = subprocess.run(
+        cmd,
+        capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL,
+    )
+    if verified.returncode != 0:
+        detail = (verified.stderr.strip() or verified.stdout.strip()).splitlines()
+        raise StageError(f"the staged GApps files do not verify: {detail[-1] if detail else 'no reason given'}")
+
+
+def prepare_gapps_source(
+    release: Path,
+    manifest: dict,
+    *,
+    gapps_artifact: Path | None,
+    gapps_inputs: Path | None,
+    gapps_acceptance: Path,
+    gapps_root: Path,
+    temp_holder: list[Path],
+) -> Path | None:
+    if gapps_artifact is not None and gapps_inputs is not None:
+        raise StageError("--gapps-artifact and --gapps-inputs are mutually exclusive")
+    if gapps_inputs is not None:
+        work = Path(tempfile.mkdtemp(prefix=".stage-gapps."))
+        temp_holder.append(work)
+        built = work / gapps_image.GAPPS_DIRECTORY
+        result = subprocess.run(
+            [
+                sys.executable, "-B", str(GAPPS_BUILDER), "build",
+                "--release", str(release),
+                "--gapps-inputs", str(gapps_inputs.resolve()),
+                "--output", str(built),
+            ],
+            capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL,
+        )
+        if result.returncode != 0:
+            detail = (result.stderr.strip() or result.stdout.strip()).splitlines()
+            raise StageError(f"cannot synthesize GApps files: {detail[-1] if detail else 'no reason given'}")
+        return built
+    if gapps_artifact is not None:
+        artifact = gapps_artifact.resolve()
+        gapps_image.verify_against_release(artifact, release, StageError)
+        return artifact
+    if manifest.get("acceptance") == "accepted" and gapps_acceptance.is_file():
+        accepted_gapps = gapps_image.read_accepted(gapps_acceptance, StageError)
+        if (
+            accepted_gapps["LINEAGE24_ACCEPTED_GAPPS_RELEASE_ID"] == manifest.get("release_id")
+            and accepted_gapps[gapps_image.ARCHIVES_KEY] == "yes"
+        ):
+            dir_name = manifest.get("directory_name") or release.name
+            installed = (gapps_root / dir_name).resolve()
+            if not installed.is_dir():
+                raise StageError(
+                    f"accepted-gapps.env requires the GApps artifact at {installed}, which is not installed"
+                )
+            gapps_image.verify_against_release(installed, release, StageError, accepted=accepted_gapps)
+            return installed
+    return None
 
 
 def prepare_ksu_source(
@@ -573,7 +641,7 @@ def copy(source: Path, destination: Path) -> None:
 
 
 def stage(release: Path, output: Path, manifest: bytes | None = None, extra: list[str] = (),
-          check=None, seal=None, ksu_source: Path | None = None) -> None:
+          check=None, seal=None, ksu_source: Path | None = None, gapps_source: Path | None = None) -> None:
     """Stages the release's files and the `extra` ones (its root files, only at their
     two canonical paths); `manifest` stands for the manifest's bytes. The staged
     copy is checked before it replaces the output: its root files verify, `seal`,
@@ -590,9 +658,28 @@ def stage(release: Path, output: Path, manifest: bytes | None = None, extra: lis
             (scratch / relative).parent.mkdir(parents=True, exist_ok=True)
             if relative == MANIFEST and manifest is not None:
                 (scratch / relative).write_bytes(manifest)
+            elif gapps_source is not None and relative == SYSTEM_DISK:
+                magisk_image.real_path_below(gapps_source, gapps_image.ARTIFACT_DISK_NAME, StageError)
+                copy(gapps_source / gapps_image.ARTIFACT_DISK_NAME, scratch / relative)
+                shutil.copymode(gapps_source / gapps_image.ARTIFACT_DISK_NAME, scratch / relative, follow_symlinks=False)
+            elif gapps_source is not None and relative == PARTITION_LAYOUT:
+                magisk_image.real_path_below(gapps_source, gapps_image.ARTIFACT_LAYOUT_NAME, StageError)
+                copy(gapps_source / gapps_image.ARTIFACT_LAYOUT_NAME, scratch / relative)
+                shutil.copymode(gapps_source / gapps_image.ARTIFACT_LAYOUT_NAME, scratch / relative, follow_symlinks=False)
             else:
                 magisk_image.real_path_below(release, relative, StageError)
                 copy(release / relative, scratch / relative)
+        if gapps_source is not None:
+            gapps_dest = scratch / gapps_image.GAPPS_DIRECTORY
+            gapps_dest.mkdir(parents=True, exist_ok=True)
+            gapps_image.check_gapps_directory(gapps_source, StageError)
+            magisk_image.real_path_below(gapps_source, gapps_image.MANIFEST_NAME, StageError)
+            copy(gapps_source / gapps_image.MANIFEST_NAME, gapps_dest / gapps_image.MANIFEST_NAME)
+            shutil.copymode(
+                gapps_source / gapps_image.MANIFEST_NAME,
+                gapps_dest / gapps_image.MANIFEST_NAME,
+                follow_symlinks=False,
+            )
         if extra:
             try:
                 verify_root_files(scratch)
@@ -608,6 +695,8 @@ def stage(release: Path, output: Path, manifest: bytes | None = None, extra: lis
                 shutil.copymode(ksu_source / name, ksu_dest / name, follow_symlinks=False)
         if seal is not None:
             (scratch / MANIFEST).write_bytes(seal(scratch))
+        if gapps_source is not None:
+            verify_gapps_files(scratch, None if seal is not None else release)
         if ksu_source is not None:
             verify_ksu_files(scratch)
         if check is not None:
@@ -684,16 +773,27 @@ def main(argv: list[str] | None = None) -> int:
         "--ksu-inputs", type=Path, metavar="DIR",
         help="synthesize and stage KernelSU files from the four pinned inputs in DIR",
     )
+    parser.add_argument(
+        "--gapps-artifact", type=Path, metavar="DIR",
+        help="stage a prebuilt MindTheGapps companion artifact directory (android/lineage-24/tools/gapps-system.py)",
+    )
+    parser.add_argument(
+        "--gapps-inputs", type=Path, metavar="PATH",
+        help="synthesize and stage MindTheGapps Core system image from PATH",
+    )
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--acceptance", type=Path, default=DEFAULT_ACCEPTANCE, help=argparse.SUPPRESS)
     parser.add_argument("--releases", type=Path, default=DEFAULT_RELEASES, help=argparse.SUPPRESS)
     parser.add_argument("--ksu-acceptance", type=Path, default=DEFAULT_KSU_ACCEPTANCE, help=argparse.SUPPRESS)
     parser.add_argument("--ksu-root", type=Path, default=DEFAULT_KSU_ROOT, help=argparse.SUPPRESS)
+    parser.add_argument("--gapps-acceptance", type=Path, default=DEFAULT_GAPPS_ACCEPTANCE, help=argparse.SUPPRESS)
+    parser.add_argument("--gapps-root", type=Path, default=DEFAULT_GAPPS_ROOT, help=argparse.SUPPRESS)
     arguments = parser.parse_args(argv)
 
     notes: list[str] = []
     root_files: list[str] = []
     ksu_source: Path | None = None
+    gapps_source: Path | None = None
     temp_dirs: list[Path] = []
     seal = None
     try:
@@ -739,17 +839,34 @@ def main(argv: list[str] | None = None) -> int:
             ksu_root=arguments.ksu_root,
             temp_holder=temp_dirs,
         )
+        gapps_source = prepare_gapps_source(
+            release,
+            manifest,
+            gapps_artifact=arguments.gapps_artifact,
+            gapps_inputs=arguments.gapps_inputs,
+            gapps_acceptance=arguments.gapps_acceptance,
+            gapps_root=arguments.gapps_root,
+            temp_holder=temp_dirs,
+        )
+        if gapps_source is not None and seal is not None:
+            recorded_disk = (json.loads( (gapps_source / gapps_image.ARTIFACT_LAYOUT_NAME).read_text(encoding="utf-8") )["system_disk"]["sha256"])
+            seal = seal_proof(staged, hashlib.sha256(manifest_bytes).hexdigest(), recorded_disk)
         check = None
         if arguments.aot_artifact is not None:
             def check(staged_directory: Path, artifact: Path = arguments.aot_artifact) -> None:
                 check_aot_artifact(artifact, staged_directory)
-        stage(release, arguments.output, staged_manifest, root_files, check, seal, ksu_source=ksu_source)
+        stage(
+            release, arguments.output, staged_manifest, root_files, check, seal,
+            ksu_source=ksu_source, gapps_source=gapps_source,
+        )
         if seal is not None:
             notes = proof_notes(manifest, staged)
             if root_files:
                 notes.append("root files: checked against the proof's own init_boot and the APK, as a release's are")
             if ksu_source is not None:
                 notes.append("KernelSU files: checked against the proof's own init_boot and metadata/kernelsu.env")
+            if gapps_source is not None:
+                notes.append("GApps files: checked against metadata/gapps.env")
     except StageError as error:
         fail(str(error))
     finally:
@@ -761,12 +878,13 @@ def main(argv: list[str] | None = None) -> int:
     if ksu_source is not None:
         extras.append("KernelSU")
     with_root = f" with {' and '.join(extras)} root files" if extras else ""
+    with_gapps = " + MindTheGapps Core" if gapps_source is not None else ""
     if notes:
-        print(f"staged UNSIGNED PROOF {manifest['product_family']} {manifest['release_id']}{with_root}: {arguments.output}")
+        print(f"staged UNSIGNED PROOF {manifest['product_family']} {manifest['release_id']}{with_root}{with_gapps}: {arguments.output}")
         for note in notes:
             print(f"  {note}")
     else:
-        print(f"staged {manifest['product_family']} {manifest['release_id']}{with_root}: {arguments.output}")
+        print(f"staged {manifest['product_family']} {manifest['release_id']}{with_root}{with_gapps}: {arguments.output}")
     return 0
 
 

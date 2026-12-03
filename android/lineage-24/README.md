@@ -1825,6 +1825,19 @@ the `meta-overlayfs` metamodule archive, the `ReSuSFS` module archive and the
 and `root/` unchanged, and `metadata/accepted-ksu.env` (`scripts/check-embedded-artifacts.py --ksu`)
 gates its inclusion in Release archives.
 
+An accepted release can likewise have a MindTheGapps Core companion system
+artifact (`tools/gapps-system.py`, `tools/gapps_image.py`,
+`tools/verify-gapps-system.py`) built from its stock `system.img` and the
+pinned archive in [`metadata/gapps.env`](metadata/gapps.env). It repacks only
+`product` and `system_ext` with the minimal Core Google services set, leaving
+`init_boot`, `recovery`, `system`, `vendor` and `odm` unchanged so Magisk,
+KernelSU and the AOT blob stay bound to the same stock partitions. Installed
+below `.build/android/gapps/<release_dir>` (`install-release.py --gapps-artifact`)
+and staged as `guest/system.img`, `guest/partition-layout.json` and
+`gapps/manifest.json` (`Andarium/scripts/stage-system-image.py`), its inclusion
+in Release archives is gated by `metadata/accepted-gapps.env`
+(`scripts/check-embedded-artifacts.py --gapps`).
+
 ### Superseded releases
 
 After a replacement release is validated, remove the superseded Android build,
