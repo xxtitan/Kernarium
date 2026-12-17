@@ -158,8 +158,11 @@ Android guest OS or its SELinux policy: `CONFIG_UML_VNC_INPUT_TOUCHSCREEN`
 PSI trigger privilege, `CONFIG_CGROUP_V1_ATTACH_SYS_NICE`,
 `CONFIG_FUSE_CANONICAL_PATH`, `CONFIG_FUSE_PASSTHROUGH_ANDROID`,
 `CONFIG_NETFILTER_XT_MATCH_QUOTA2`, `CONFIG_NETFILTER_XT_TARGET_IDLETIMER_NL_MSG`,
-`CONFIG_INCREMENTAL_FS`, and Android's `CONFIG_CFG80211`/`CONFIG_VIRT_WIFI`
-(omitted from Linux to avoid unused Wi-Fi code and phy). Inert Android-oriented
+`CONFIG_INCREMENTAL_FS`, Android's `CONFIG_CFG80211`/`CONFIG_VIRT_WIFI`
+(omitted from Linux to avoid unused Wi-Fi code and phy), and built-in
+`CONFIG_KSU`/`CONFIG_KSU_SUSFS` (the KernelSU core, SuSFS v2 inline hooks, and
+`androidboot.kernarium.ksu=1` / `androidboot.kernarium.safe_mode=1` boot gates,
+omitted from Linux and inert when the Android boot flag is off). Inert Android-oriented
 networking/virt_wifi topics (`XFRM_SPI_PER_DESTINATION`, `accept_ra_rt_table`,
 virt_wifi WoWLAN/off-channel/lockdep) stay in the shared series.
 

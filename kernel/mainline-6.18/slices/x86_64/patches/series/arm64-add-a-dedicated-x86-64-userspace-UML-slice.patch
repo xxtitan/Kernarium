@@ -3377,10 +3377,10 @@ index 25eaddff35700c7a66c6d3fea9bb4a181cd4fa03..5e6a02a25f105eefb383e6aa33d56d84
  
  	/*
 diff --git a/fs/open.c b/fs/open.c
-index 3d5ff8f58d5c915fe9d10f60a10ae4744b67eab0..bcac68bcb49b09c7d76002186b7f7a044774e77f 100644
+index 331c2d62d7f95b57151eccfe5fe63ba10b9f1b2e..7d3e92e1f7f8955be8ebe424947c1a583baddeb4 100644
 --- a/fs/open.c
 +++ b/fs/open.c
-@@ -1418,8 +1418,8 @@ struct file *file_open_root(const struct path *root,
+@@ -1444,8 +1444,8 @@ struct file *file_open_root(const struct path *root,
  }
  EXPORT_SYMBOL(file_open_root);
  

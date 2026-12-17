@@ -15,3 +15,6 @@ patch	netfilter-xt_IDLETIMER-add-send_nl_msg-support.patch
 patch	netfilter-xt_quota2-add-the-quota2-match.patch
 patch	fs-add-the-Incremental-file-system.patch
 patch	fuse-let-Android-s-MediaProvider-use-passthrough.patch
+patch	ksu-import-upstream-KernelSU-core-for-built-in-Darwin-UML.patch
+patch	susfs-add-susfs4ksu-v2-inline-hooks-for-mainline-6.18.patch
+patch	ksu-gate-runtime-activation-and-safe-mode-on-kernel-command-line.patch
