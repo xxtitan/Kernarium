@@ -63,7 +63,7 @@ public enum MagiskAppOpening {
     /// Whether the app was on the guest's screen when the last try ended.
     /// `sleep` is the wait between asks, which a test replaces.
     public static func run(
-        shell: any GuestShell, policy: Policy = .standard,
+        shell: any GuestShell, package: String = MagiskApp.package, policy: Policy = .standard,
         sleep: @Sendable (Duration) async -> Void = MagiskAppOpening.pause
     ) async -> Bool {
         var polls = 0
@@ -76,7 +76,7 @@ public enum MagiskAppOpening {
         var attempt = 0
         while attempt < policy.attempts {
             if Task.isCancelled { return false }
-            if await tryOnce(shell: shell, limit: policy.commandLimit) { return true }
+            if await tryOnce(shell: shell, package: package, limit: policy.commandLimit) { return true }
             attempt += 1
             if attempt < policy.attempts { await sleep(policy.retryInterval) }
         }
@@ -89,26 +89,30 @@ public enum MagiskAppOpening {
     }
 
     /// One try: the launcher activity is resolved, started, and found in focus.
-    static func tryOnce(shell: any GuestShell, limit: Duration) async -> Bool {
-        guard let resolved = try? await shell.run(MagiskApp.resolveCommand, limit: limit),
-            let component = MagiskApp.launcherComponent(in: resolved)
+    static func tryOnce(shell: any GuestShell, package: String = MagiskApp.package, limit: Duration) async -> Bool {
+        guard let resolved = try? await shell.run(MagiskApp.resolveCommand(package: package), limit: limit),
+            let component = MagiskApp.launcherComponent(in: resolved, package: package)
         else { return false }
         guard let started = try? await shell.run(MagiskApp.startCommand(component: component), limit: limit),
             MagiskApp.startTaken(started)
         else { return false }
         guard let focus = try? await shell.run(MagiskApp.focusCommand, limit: limit) else { return false }
-        return MagiskApp.hasFocus(focus)
+        return MagiskApp.hasFocus(focus, package: package)
     }
 }
 
 extension MagiskApp {
     /// `RUNNING_UNLOCKED` once user 0's credential-encrypted storage is open.
     static let userStateCommand = "am get-started-user-state 0"
+
+    static func resolveCommand(package: String) -> String {
+        "cmd package resolve-activity --brief --user 0 -a android.intent.action.MAIN "
+            + "-c android.intent.category.LAUNCHER \(package)"
+    }
+
     /// The activity the launcher would start, as `package/class` on the
     /// answer's last line.
-    static let resolveCommand =
-        "cmd package resolve-activity --brief --user 0 -a android.intent.action.MAIN "
-        + "-c android.intent.category.LAUNCHER \(package)"
+    static let resolveCommand = resolveCommand(package: package)
     /// The task in focus on the display.
     static let focusCommand = "dumpsys activity activities 2>/dev/null | grep topDisplayFocusedRootTask"
 
@@ -126,7 +130,7 @@ extension MagiskApp {
     /// The `package/class` the resolver names on its last line, only when it
     /// is an activity of this package and a class name `am start` takes
     /// whole (the short `.ui.Main` form included).
-    static func launcherComponent(in output: GuestShellOutput) -> String? {
+    static func launcherComponent(in output: GuestShellOutput, package: String = package) -> String? {
         guard output.exitCode == 0,
             let line = output.text.split(whereSeparator: \.isNewline).last?.trimmingCharacters(in: .whitespaces)
         else { return nil }
@@ -169,7 +173,7 @@ extension MagiskApp {
     /// name. A value that never closes counts only when no other current key
     /// follows in it. Anything else, a second current record included, is not
     /// focus.
-    static func hasFocus(_ output: GuestShellOutput) -> Bool {
+    static func hasFocus(_ output: GuestShellOutput, package: String = package) -> Bool {
         guard output.exitCode == 0 else { return false }
         let key = "topDisplayFocusedRootTask="
         let records = output.text.split(whereSeparator: \.isNewline).compactMap { line -> Substring? in

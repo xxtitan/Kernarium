@@ -219,11 +219,15 @@ def make_checkout(
         "android/lineage-24/tools/verify-magisk-boot.py",
         "android/lineage-24/tools/magisk_image.py",
         "android/lineage-24/tools/android_image.py",
+        "android/lineage-24/tools/ksu_image.py",
+        "android/lineage-24/tools/ksu-boot.py",
+        "android/lineage-24/tools/verify-ksu-boot.py",
+        "android/lineage-24/metadata/kernelsu.env",
     ):
         (root / relative).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(REPOSITORY / relative, root / relative)
     metadata = root / "android/lineage-24/metadata"
-    metadata.mkdir(parents=True)
+    metadata.mkdir(parents=True, exist_ok=True)
     (metadata / "lineage.env").write_text(
         f"LINEAGE24_ANDROID_MAJOR={major}\nLINEAGE24_KERNEL_PAGE_SIZE={page_size}\n"
     )

@@ -684,6 +684,17 @@ Passing `androidboot.kernarium.safe_mode=1` on first boot maps to
 `ro.sys.safemode` (`overlay/tools/kernarium_safe_mode.rc`, manifest boot option
 `safe_mode`) so Magisk disables modules and Zygisk until re-enabled.
 
+An accepted release can also have an independent KernelSU companion artifact
+(`tools/ksu-boot.py`, `tools/ksu_image.py`, `tools/verify-ksu-boot.py`) built
+from its stock `init_boot` and the four pinned inputs declared in
+[`metadata/kernelsu.env`](metadata/kernelsu.env): the official `KernelSU` APK,
+the `meta-overlayfs` metamodule archive, the `ReSuSFS` module archive and the
+`ksu_susfs` arm64 utility. Installed below `.build/android/ksu/<release_dir>`
+(`install-release.py --ksu-artifact`) and staged to `.build/andarium-system/ksu/`
+(`Andarium/scripts/stage-system-image.py`), it leaves `release-manifest.json`
+and `root/` unchanged, and `metadata/accepted-ksu.env` (`scripts/check-embedded-artifacts.py --ksu`)
+gates its inclusion in Release archives.
+
 ### Superseded releases
 
 After a replacement release is validated, remove the superseded Android build,

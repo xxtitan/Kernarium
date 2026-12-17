@@ -34,7 +34,7 @@ public enum RootFallbackRule {
     /// system or the person ended the process), a host fault, an orderly end
     /// and a hibernation failure are ordinary and take today's paths.
     public static func endedBeforeBoot(_ record: SessionRecord) -> Bool {
-        guard !record.running, record.ramdisk == .root else { return false }
+        guard !record.running, record.ramdisk?.isRooted == true else { return false }
         switch record.bootProgress {
         case .unfinished?, .unobserved?: break
         case .completed?, nil: return false
@@ -56,16 +56,13 @@ public enum RootFallbackRule {
     /// the state changed.
     @discardableResult
     public static func failed(_ state: inout RootState, behaviour: Behaviour = RootFallbackRule.behaviour) -> Bool {
-        state.startRooted = false
+        state.startProvider = nil
         state.startSafe = false
         switch behaviour {
         case .bootStockOnce:
             state.attention = .failedStart
         case .turnOff:
-            state.on = false
-            state.appVersionCode = nil
-            state.appInstall = nil
-            state.appAbsentKept = false
+            state.setProvider(nil)
             state.attention = .turnedOffAfterFailure
         case .none:
             return false

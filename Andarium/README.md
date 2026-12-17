@@ -458,13 +458,16 @@ show the end screen and require reopening the app.
   ([orientation](../darwin/device/camera/README.md#orientation)), stores lens
   calibration in backup-excluded Application Support, and uses
   `KERNARIUM_CAMERA_SOURCE` on Simulator (opt-in `CameraGuestTests`).
-- **Root.** Shown only when the bundled release carries `root/`
-  (`RootRelease`). Boots `root/init_boot-magisk.img`
+- **Root.** Shown only when the bundled release carries `root/` (Magisk) or
+  `ksu/` (KernelSU) (`RootRelease`), offering a single-provider Magisk switch
+  when only Magisk is bundled and a tri-state Off / Magisk / KernelSU menu
+  otherwise. Boots `root/init_boot-magisk.img` or `ksu/init_boot-ksu.img`
   ([boot selection](../darwin/device/block/README.md#boot-selection)), installs
-  and launches the release's Magisk APK (`RootAppStep`), falls back to
-  non-rooted boots after an incomplete rooted start using the previous
-  `SessionRecord`, and offers one-shot `safe_mode` recovery starts when the
-  release supports it (`andarium/root.txt`).
+  and launches the active provider's manager APK (`RootAppStep`) without
+  removing the previous provider's manager app, falls back to non-rooted boots
+  after an incomplete rooted start using the previous `SessionRecord`, and
+  offers one-shot `safe_mode` recovery starts when the release supports it
+  (`andarium/root.txt`).
 - **Input, VoiceOver, keyboard/mouse and resolution.** Touch and cancellation
   use [GuestHost](../GuestHost/README.md); idle side keys fade to Settings'
   opacity unless accessibility settings keep them solid (`SideKeysFade`).

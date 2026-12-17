@@ -124,9 +124,15 @@ selects recovery). Because there is no bootloader, a restart clears one-shot
 `bootonce-bootloader` and always selects in automatic mode regardless of the
 first boot's mode.
 
-`RootMode::on` takes the normal-boot ramdisk on every boot and restart solely
-from the release's `root/init_boot-magisk.img` (regular file inside a real
-`root/` directory, opened without following links, validated as a kernel-less
-v4 boot image; kernel and command line ignored). Recovery always uses the
-release's recovery ramdisk, and a release without the root image refuses
-`RootMode::on`.
+A release that carries Magisk root has `root/init_boot-magisk.img` beside its
+system disk, and one staged with the KernelSU companion artifact has
+`ksu/init_boot-ksu.img`. A launch that selects Magisk (`RootMode::magisk`) or
+KernelSU (`RootMode::kernelsu`) takes the normal boot's ramdisk, on every boot
+and restart, from that file and nowhere else; no caller names a path, and
+KernelSU normal boots also carry `androidboot.kernarium.ksu=1`. `root/` and
+`ksu/` must be real directories and each image a regular file in it, reached
+without following a link and checked on the descriptor it was opened on. Each is
+at most 256 MiB with the same kernel-less v4 header as the partition and a
+ramdisk in a format the kernel unpacks, and its kernel and command line are
+never read. Recovery keeps the release's own ramdisk, and a release without the
+requested file refuses the request.

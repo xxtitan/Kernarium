@@ -58,7 +58,19 @@ public struct SessionRecord: Equatable, Sendable {
     }
 
     public enum BootRamdisk: String, Equatable, Sendable {
-        case stock, root, recovery
+        case stock, root, recovery, kernelsu
+
+        public var isRooted: Bool {
+            self == .root || self == .kernelsu
+        }
+
+        public var rootProvider: RootProvider? {
+            switch self {
+            case .root: return .magisk
+            case .kernelsu: return .kernelsu
+            case .stock, .recovery: return nil
+            }
+        }
     }
     /// How many times the guest had restarted in the process before this
     /// session, for a guest whose boot the record follows.

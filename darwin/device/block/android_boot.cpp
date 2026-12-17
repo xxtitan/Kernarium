@@ -109,12 +109,13 @@ bool knownRamdiskFormat(std::span<const std::byte> head)
  * memory, so a file past this is not a ramdisk the host starts. */
 constexpr std::uint64_t maxRootImageBytes = 256ULL << 20;
 
-/* The release's root image, opened without following a link at `root/` or at
- * the image; nothing when the release carries none. A `root/` that is a link
- * or no directory, and an image that is no regular file, are refused. */
-std::optional<File> openRootImage(const std::filesystem::path &release)
+/* One of the release's companion boot images (`root/init_boot-magisk.img` or
+ * `ksu/init_boot-ksu.img`), opened without following a link at its directory or
+ * at the image; nothing when the release carries none. */
+std::optional<File> openCompanionBootImage(const std::filesystem::path &release,
+					   std::string_view relativePath)
 {
-	const std::filesystem::path image{releaseRootBootImage};
+	const std::filesystem::path image{relativePath};
 	const int directory = open((release / image.parent_path()).c_str(),
 				   O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
 	if (directory < 0) {
@@ -225,7 +226,18 @@ void Storage::validate() const
 bool Storage::carriesRoot() const noexcept
 {
 	try {
-		return openRootImage(release_).has_value();
+		return openCompanionBootImage(release_, releaseRootBootImage)
+			.has_value();
+	} catch (...) {
+		return false;
+	}
+}
+
+bool Storage::carriesKernelSU() const noexcept
+{
+	try {
+		return openCompanionBootImage(release_, releaseKsuBootImage)
+			.has_value();
 	} catch (...) {
 		return false;
 	}
@@ -236,19 +248,25 @@ BootSelection Storage::selectBoot(BootMode requestedMode, RootMode root) const
 	if (requestedMode != BootMode::automatic &&
 	    requestedMode != BootMode::normal && requestedMode != BootMode::recovery)
 		throw std::invalid_argument("unknown Android boot mode");
-	if (root != RootMode::off && root != RootMode::on)
+	if (root != RootMode::off && root != RootMode::magisk &&
+	    root != RootMode::kernelsu)
 		throw std::invalid_argument("unknown Android root mode");
 	validate();
 	const File system(systemDisk_);
 	const auto stock = bootRamdisk(system, layout_.systemPartition("init_boot"));
 	const auto recovery = bootRamdisk(system, layout_.systemPartition("recovery"));
+	const std::string_view relativeImage =
+		root == RootMode::kernelsu ? releaseKsuBootImage
+					   : releaseRootBootImage;
 	/* Opened once: what is validated below is this descriptor's file. */
-	const std::optional<File> rootImage = root == RootMode::on
-		? openRootImage(release_)
+	const std::optional<File> rootImage = root != RootMode::off
+		? openCompanionBootImage(release_, relativeImage)
 		: std::optional<File>{};
-	if (root == RootMode::on && !rootImage)
+	if (root != RootMode::off && !rootImage)
 		throw std::invalid_argument(
-			"this Android release carries no root boot image");
+			root == RootMode::kernelsu
+				? "this Android release carries no KernelSU boot image"
+				: "this Android release carries no root boot image");
 	auto selected = requestedMode;
 	if (requestedMode == BootMode::automatic) {
 		const auto message = readBootloaderMessage(layout_, dataDisk_);
@@ -265,8 +283,10 @@ BootSelection Storage::selectBoot(BootMode requestedMode, RootMode root) const
 		return BootSelection{selected, recovery, {}};
 	if (root == RootMode::off)
 		return BootSelection{selected, stock, {}};
-	const auto image = release_ / releaseRootBootImage;
-	validateUbdPath(image, "Android root boot image");
+	const auto image = release_ / relativeImage;
+	validateUbdPath(image, root == RootMode::kernelsu
+				       ? "Android KernelSU boot image"
+				       : "Android root boot image");
 	return BootSelection{selected, rootBootRamdisk(*rootImage), image};
 }
 

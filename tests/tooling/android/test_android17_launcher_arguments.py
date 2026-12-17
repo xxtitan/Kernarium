@@ -83,6 +83,8 @@ class LauncherArgumentTests(unittest.TestCase):
             ("quiet androidboot.lcd_density=240", "density"),
             ("a androidboot.kernarium.adb_auth=1", "ADB authorization"),
             ("androidboot.kernarium.safe_mode=1", "safe start"),
+            ("androidboot.kernarium.ksu=1", "KernelSU"),
+            ("androidboot.kernarium.ksu", "KernelSU"),
             ("androidboot.kernarium.edges=1/804x1748/-/-/0/0/0", "screen shape"),
             ('"androidboot.kernarium.edges=off"', "screen shape"),
             ("quiet androidboot.kernarium.edges=1/804x1748/-/-/0/0/0", "screen shape"),
@@ -153,9 +155,17 @@ class LauncherArgumentTests(unittest.TestCase):
         self.assertEqual(
             launcher("--android-root").returncode, 0, launcher("--android-root").stdout
         )
+        self.assertEqual(
+            launcher("--android-root=kernelsu").returncode,
+            0,
+            launcher("--android-root=kernelsu").stdout,
+        )
         result = launcher("--android-root", "--android-root")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("only once", result.stdout)
+        bad = launcher("--android-root=unknown")
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("magisk or kernelsu", bad.stdout)
 
     def test_the_safe_mode_option_is_a_bare_flag_given_once(self) -> None:
         self.assertEqual(

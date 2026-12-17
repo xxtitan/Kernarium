@@ -29,35 +29,45 @@ struct FileRange {
 };
 
 /* Which normal-boot ramdisk the guest starts with: the release's own
- * `init_boot`, or the copy of it that has Magisk patched in, which the release
- * carries beside its system disk (`releaseRootBootImage`). Recovery always
- * boots its own ramdisk. */
+ * `init_boot`, the Magisk-patched copy (`releaseRootBootImage`), or the
+ * KernelSU-seeded copy (`releaseKsuBootImage`). Recovery always boots its own
+ * ramdisk. */
 enum class RootMode : std::uint32_t {
 	off = 0,
 	on = 1,
+	magisk = on,
+	kernelsu = 2,
 };
 
 /* Which of the release's ramdisks a selection boots. */
 enum class RamdiskKind : std::uint32_t {
 	stock = 0,
 	root = 1,
+	magisk = root,
 	recovery = 2,
+	kernelsu = 3,
 };
 
 struct BootSelection {
 	BootMode mode;
 	FileRange ramdisk;
 	/* The boot image the ramdisk lies in, when it is not the system disk's
-	 * partition: the release's root image. Empty for the system disk. */
+	 * partition: the release's root or KernelSU image. Empty for the system
+	 * disk. */
 	std::filesystem::path ramdiskFile;
 
 	/* What the boot that this selection starts runs: recovery's own
-	 * ramdisk, the root image's, or the system disk's `init_boot`. */
+	 * ramdisk, the Magisk or KernelSU image's, or the system disk's
+	 * `init_boot`. */
 	[[nodiscard]] RamdiskKind kind() const noexcept
 	{
 		if (mode == BootMode::recovery)
 			return RamdiskKind::recovery;
-		return ramdiskFile.empty() ? RamdiskKind::stock : RamdiskKind::root;
+		if (ramdiskFile.empty())
+			return RamdiskKind::stock;
+		return ramdiskFile.filename() == "init_boot-ksu.img"
+			       ? RamdiskKind::kernelsu
+			       : RamdiskKind::root;
 	}
 };
 
@@ -78,6 +88,9 @@ inline constexpr std::string_view releaseCommandLine{"boot/kernel-command-line.t
  * It is the one file the host takes a ramdisk from besides the system disk;
  * no path of the caller's ever names one. */
 inline constexpr std::string_view releaseRootBootImage{"root/init_boot-magisk.img"};
+/* The companion KernelSU `init_boot` image (`ksu/init_boot-ksu.img`), staged
+ * from a verified KernelSU companion artifact. */
+inline constexpr std::string_view releaseKsuBootImage{"ksu/init_boot-ksu.img"};
 
 /* The only block devices an Android guest has: the release's system disk as
  * `ubd0r` and the instance's own data disk as `ubd1`, whose platform devices
@@ -117,6 +130,10 @@ public:
 	/* Whether the release carries the root ramdisk (releaseRootBootImage). It
 	 * says nothing of the image's content: selectBoot validates that. */
 	bool carriesRoot() const noexcept;
+
+	/* Whether the release carries the KernelSU ramdisk (releaseKsuBootImage).
+	 * It says nothing of the image's content: selectBoot validates that. */
+	bool carriesKernelSU() const noexcept;
 
 	/* The ramdisk of the boot the guest should make. In automatic mode the
 	 * data disk's bootloader message decides between recovery and a normal
@@ -267,6 +284,20 @@ inline constexpr std::string_view safeModePrefix{
 {
 	return requested && bootIndex == 0U && !recovery
 		       ? std::string_view{"androidboot.kernarium.safe_mode=1"}
+		       : std::string_view{};
+}
+
+/* The kernel argument that enables built-in KernelSU and SuSFS hooks on an
+ * Android guest boot. Only the host launcher may pass it when booting
+ * `ksu/init_boot-ksu.img`; recovery and non-KernelSU boots omit it so the
+ * kernel keeps all KernelSU static keys disabled. */
+inline constexpr std::string_view ksuPrefix{"androidboot.kernarium.ksu="};
+
+[[nodiscard]] constexpr std::string_view ksuArgument(
+	RamdiskKind kind) noexcept
+{
+	return kind == RamdiskKind::kernelsu
+		       ? std::string_view{"androidboot.kernarium.ksu=1"}
 		       : std::string_view{};
 }
 

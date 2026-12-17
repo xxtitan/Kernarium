@@ -177,7 +177,8 @@ bits (`android_host_features`, mapped by `KernariumHostFeatures.hpp`),
 per-installation identity
 ([`darwin/device/block/README.md#installation-identity`](../darwin/device/block/README.md#installation-identity)),
 AOT disable (`android_aot_disabled`), root/safe-mode boot selection
-([`darwin/device/block/README.md#boot-selection`](../darwin/device/block/README.md#boot-selection),
+(`android_root` `KERNARIUM_RUNTIME_ANDROID_ROOT_` values in API 66,
+[`darwin/device/block/README.md#boot-selection`](../darwin/device/block/README.md#boot-selection),
 [Android](../android/lineage-24/README.md#root-files)), and display edges
 (`android_display_edges` / `set_android_display_edges`, validated via
 `uml::android::checkDisplayEdges`, invalid values dropped with a log line).

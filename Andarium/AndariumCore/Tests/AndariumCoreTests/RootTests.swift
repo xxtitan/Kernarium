@@ -679,4 +679,48 @@ actor RootCounter {
         let text = String(decoding: entry.data, as: UTF8.self)
         #expect(!text.contains("/"))
     }
+
+    @Test func kernelSuProviderMigrationDualReleaseAndFallback() throws {
+        // Legacy JSON with only `on: true` migrates seamlessly to `.magisk`.
+        let legacy = try JSONDecoder().decode(RootState.self, from: Data(#"{"on":true}"#.utf8))
+        #expect(legacy.provider == .magisk && legacy.on)
+
+        // KernelSU selection round-trips and reports runtimeValue 2 and me.weishu.kernelsu.
+        var ksuState = RootState()
+        ksuState.setProvider(.kernelsu)
+        ksuState.ksuAppVersionCode = 32_680
+        ksuState.ksuAppEverHandled = true
+        let encoded = try JSONEncoder().encode(ksuState)
+        let decoded = try JSONDecoder().decode(RootState.self, from: encoded)
+        #expect(decoded == ksuState)
+        #expect(decoded.provider == .kernelsu && decoded.on)
+        #expect(RootProvider.kernelsu.runtimeValue == 2)
+        #expect(RootProvider.kernelsu.packageName == "me.weishu.kernelsu")
+
+        // SessionRecord with `ramdisk kernelsu` triggers RootFallbackRule before boot completes.
+        let crashed = try #require(SessionRecord(text: """
+            uml-session 8
+            state ended
+            end guest-panic
+            status 1
+            pid 9
+            started 1
+            ended 2
+            boot unfinished
+            restarts 0
+            ramdisk kernelsu
+            """))
+        #expect(RootFallbackRule.endedBeforeBoot(crashed))
+
+        // Dual release report names both Magisk and KernelSU.
+        let dual = try #require(RootRelease(
+            magisk: .init(versionName: "v31.1", versionCode: 31_100, apkPath: "root/Magisk-v31.1.apk"),
+            kernelsu: .init(versionName: "v3.3.1", versionCode: 32_680, apkPath: "ksu/KernelSU-v3.3.1.apk")))
+        #expect(dual.availableProviders == [.magisk, .kernelsu])
+        let reportText = RootReport.text(state: ksuState, release: dual, lastBoot: .kernelsu)
+        #expect(reportText.contains("root switch: on (KernelSU)"))
+        #expect(reportText.contains("last start booted the KernelSU ramdisk: yes"))
+        #expect(reportText.contains("Magisk v31.1 (31100), KernelSU v3.3.1 (32680)"))
+        #expect(reportText.contains("KernelSU app version code the application recorded: 32680"))
+    }
 }
