@@ -48,7 +48,9 @@ The product is `lineage_andarium` (brand Andarium, manufacturer Kernarium,
 device `andarium`, lunch target `lineage_andarium-cp2a-user`), built on
 Cuttlefish plus LineageOS's `common_full_tablet_wifionly` chain with absent
 Cuttlefish hardware excluded in `overlay/lineage_andarium.mk`.
-`Build.SOC_MANUFACTURER` and `SOC_MODEL` are `Kernarium` and `Virtual CPU`.
+`Build.SOC_MANUFACTURER` and `SOC_MODEL` are `Kernarium` and `Virtual CPU`. The
+GApps companion system image (see [Root files](#root-files)) presents the guest
+as a Pixel 11 Pro XL (`kodiak`) instead.
 
 - **ABIs.** 64-bit system with 32-bit app ABI (`arm64-v8a`, `armeabi-v7a`,
   `armeabi` via `zygote64_32`); daemons, HALs, recovery, ramdisks, and WebView
@@ -694,6 +696,25 @@ the `meta-overlayfs` metamodule archive, the `ReSuSFS` module archive and the
 (`Andarium/scripts/stage-system-image.py`), it leaves `release-manifest.json`
 and `root/` unchanged, and `metadata/accepted-ksu.env` (`scripts/check-embedded-artifacts.py --ksu`)
 gates its inclusion in Release archives.
+
+An accepted release can likewise have a MindTheGapps Core companion system
+artifact (`tools/gapps-system.py`, `tools/gapps_image.py`,
+`tools/verify-gapps-system.py`) built from its stock `system.img` and the
+pinned archive in [`metadata/gapps.env`](metadata/gapps.env). It repacks only
+`product` and `system_ext` with the minimal Core Google services set, leaving
+`init_boot`, `recovery`, `system`, `vendor` and `odm` unchanged so Magisk,
+KernelSU and the AOT blob stay bound to the same stock partitions. Installed
+below `.build/android/gapps/<release_dir>` (`install-release.py --gapps-artifact`)
+and staged as `guest/system.img`, `guest/partition-layout.json` and
+`gapps/manifest.json` (`Andarium/scripts/stage-system-image.py`), its inclusion
+in Release archives is gated by `metadata/accepted-gapps.env`
+(`scripts/check-embedded-artifacts.py --gapps`). The repacked `product` also
+carries the device identity of
+[`support/identity/kodiak.prop`](support/identity/kodiak.prop), a Pixel 11 Pro XL
+(`kodiak`), in its `etc/build.prop`, which init reads last; `gapps_image.py`
+allows only device identity keys there and refuses a security patch older than
+the release's. The system partition's `ro.system.build.*` keep the release's
+values, because Android detects a system update from the partition fingerprints.
 
 ### Superseded releases
 

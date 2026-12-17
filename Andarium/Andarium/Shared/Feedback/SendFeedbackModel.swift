@@ -107,6 +107,7 @@ final class SendFeedbackModel {
         scopes = SendFeedbackScopes(system: app.feedbackServices.files)
         form = SendFeedbackForm(mailAvailable: app.feedbackServices.canSendMail(), running: app.virtualMachineRuns)
         installMethod = app.feedbackServices.installChannel == nil ? app.feedbackServices.installPreference.method : nil
+        showsNoGoogleLine = !app.releaseCarriesGapps
     }
 
     /// The sheet asks how Andarium was installed: not in a build that states the source itself, whose

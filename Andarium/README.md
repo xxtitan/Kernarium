@@ -369,8 +369,9 @@ show the end screen and require reopening the app.
   guest-wide and counts periods discarded while output is unavailable. Opt-in
   guest coverage: `MediaBackgroundGuestTests`.
 - **No Google apps, on purpose.** First-boot screen and every Send feedback
-  sheet state that Android ships without Google apps; these are the sole
-  strings permitted to name Google (`scripts/localization.py`).
+  sheet state that Android ships without Google apps when the bundled release
+  does not carry `gapps/` (`NoGoogleNotice`); these are the sole strings
+  permitted to name Google (`scripts/localization.py`).
 - **Slow start.** After a patience threshold on the pause-aware `GuestRunClock`
   (`SlowStart`), the boot screen offers synced Stop (`RunStop`/`StopSettle`)
   and Send feedback with a masked start log attached. The log includes stage

@@ -1,0 +1,102 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Device identity that the GApps companion system image writes into the
+# product partition's etc/build.prop: Pixel 11 Pro XL (kodiak), Android 17
+# build CP4A.261105.040.D1. android/lineage-24/tools/gapps_image.py owns the
+# keys allowed here; the system partition's ro.system.build.* keep the
+# release's own values, because Android detects a system update from them.
+
+# Product identity (Build.BRAND, DEVICE, MANUFACTURER, MODEL, PRODUCT).
+ro.product.brand=google
+ro.product.device=kodiak
+ro.product.manufacturer=Google
+ro.product.model=Pixel 11 Pro XL
+ro.product.name=kodiak
+ro.product.product.brand=google
+ro.product.product.device=kodiak
+ro.product.product.manufacturer=Google
+ro.product.product.model=Pixel 11 Pro XL
+ro.product.product.name=kodiak
+ro.product.system.brand=google
+ro.product.system.device=kodiak
+ro.product.system.manufacturer=Google
+ro.product.system.model=Pixel 11 Pro XL
+ro.product.system.name=kodiak
+ro.product.system_ext.brand=google
+ro.product.system_ext.device=kodiak
+ro.product.system_ext.manufacturer=Google
+ro.product.system_ext.model=Pixel 11 Pro XL
+ro.product.system_ext.name=kodiak
+ro.product.vendor.brand=google
+ro.product.vendor.device=kodiak
+ro.product.vendor.manufacturer=Google
+ro.product.vendor.model=Pixel 11 Pro XL
+ro.product.vendor.name=kodiak
+ro.product.odm.brand=google
+ro.product.odm.device=kodiak
+ro.product.odm.manufacturer=Google
+ro.product.odm.model=Pixel 11 Pro XL
+ro.product.odm.name=kodiak
+ro.product.bootimage.brand=google
+ro.product.bootimage.device=kodiak
+ro.product.bootimage.manufacturer=Google
+ro.product.bootimage.model=Pixel 11 Pro XL
+ro.product.bootimage.name=kodiak
+ro.product.brand_for_attestation=google
+ro.product.device_for_attestation=kodiak
+ro.product.manufacturer_for_attestation=Google
+ro.product.model_for_attestation=Pixel 11 Pro XL
+ro.product.name_for_attestation=kodiak
+
+# Build identity (Build.FINGERPRINT, ID, DISPLAY, TIME, VERSION.INCREMENTAL).
+ro.build.fingerprint=google/kodiak/kodiak:17/CP4A.261105.040.D1/16731845:user/release-keys
+ro.build.id=CP4A.261105.040.D1
+ro.build.display.id=CP4A.261105.040.D1
+ro.build.uuid=M-HRr26wkZufIGGv8hzIOHaO-zPw9KxmUPGF1SnWOiI
+ro.build.version.incremental=16731845
+ro.build.version.security_patch=2026-11-05
+ro.build.date=Tue Oct 27 02:42:08 UTC 2026
+ro.build.date.utc=1793068928
+ro.build.user=android-build
+ro.build.host=6f03f3a0239a
+ro.build.flavor=kodiak-user
+ro.build.description=kodiak-user 17 CP4A.261105.040.D1 16731845 release-keys
+ro.build.product=kodiak
+ro.build.device_family=PKK4CGY44CS49YI4
+
+# Partition build identity.
+ro.product.build.fingerprint=google/kodiak/kodiak:17/CP4A.261105.040.D1/16731845:user/release-keys
+ro.product.build.id=CP4A.261105.040.D1
+ro.product.build.uuid=M-HRr26wkZufIGGv8hzIOHaO-zPw9KxmUPGF1SnWOiI
+ro.product.build.version.incremental=16731845
+ro.product.build.date=Tue Oct 27 02:42:08 UTC 2026
+ro.product.build.date.utc=1793068928
+ro.system_ext.build.fingerprint=google/kodiak/kodiak:17/CP4A.261105.040.D1/16731845:user/release-keys
+ro.system_ext.build.id=CP4A.261105.040.D1
+ro.system_ext.build.uuid=M-HRr26wkZufIGGv8hzIOHaO-zPw9KxmUPGF1SnWOiI
+ro.system_ext.build.version.incremental=16731845
+ro.system_ext.build.date=Tue Oct 27 02:42:08 UTC 2026
+ro.system_ext.build.date.utc=1793068928
+ro.vendor.build.fingerprint=google/kodiak/kodiak:17/CP4A.261105.040.D1/16731845:user/release-keys
+ro.vendor.build.id=CP4A.261105.040.D1
+ro.vendor.build.uuid=M-HRr26wkZufIGGv8hzIOHaO-zPw9KxmUPGF1SnWOiI
+ro.vendor.build.version.incremental=16731845
+ro.vendor.build.date=Tue Oct 27 02:42:08 UTC 2026
+ro.vendor.build.date.utc=1793068928
+ro.vendor.build.security_patch=2026-11-05
+ro.odm.build.fingerprint=google/kodiak/kodiak:17/CP4A.261105.040.D1/16731845:user/release-keys
+ro.odm.build.id=CP4A.261105.040.D1
+ro.odm.build.uuid=M-HRr26wkZufIGGv8hzIOHaO-zPw9KxmUPGF1SnWOiI
+ro.odm.build.version.incremental=16731845
+ro.odm.build.date=Tue Oct 27 02:42:08 UTC 2026
+ro.odm.build.date.utc=1793068928
+ro.bootimage.build.fingerprint=google/kodiak/kodiak:17/CP4A.261105.040.D1/16731845:user/release-keys
+ro.bootimage.build.id=CP4A.261105.040.D1
+ro.bootimage.build.uuid=M-HRr26wkZufIGGv8hzIOHaO-zPw9KxmUPGF1SnWOiI
+ro.bootimage.build.version.incremental=16731845
+ro.bootimage.build.date=Tue Oct 27 02:42:08 UTC 2026
+ro.bootimage.build.date.utc=1793068928
+
+# Board and SoC (Build.BOARD, SOC_MANUFACTURER, SOC_MODEL).
+ro.product.board=kodiak
+ro.soc.manufacturer=Google
+ro.soc.model=Tensor G6

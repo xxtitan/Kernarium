@@ -149,6 +149,7 @@ for _tools in (
 import acknowledgements as acknowledgements_generator  # noqa: E402
 import contract_checks  # noqa: E402
 import deckarium_acknowledgements  # noqa: E402
+import gapps_image  # noqa: E402
 import ios_runtime_framework as runtime  # noqa: E402
 import kernel_artifact  # noqa: E402
 import ksu_image  # noqa: E402
@@ -174,6 +175,7 @@ INSTALLED_RELEASES = ".build/android/releases"
 # The AOT artifact beside it, and where the framework holds its blob.
 INSTALLED_AOT = ".build/android/aot"
 INSTALLED_KSU = ".build/android/ksu"
+INSTALLED_GAPPS = ".build/android/gapps"
 AOT_NAME = "UmlArm64Aot"
 PACKAGED_AOT = f"Frameworks/{AOT_NAME}.framework/{AOT_NAME}"
 AOT_SECTION = ("__TEXT", "__text")
@@ -696,7 +698,7 @@ def is_accepted(manifest, release_id):
     )
 
 
-def check_android(repo, report, staged_root, app):
+def check_android(repo, report, staged_root, app, *, gapps_enabled=False):
     try:
         descriptor = descriptor_of(repo, ANDROID_DESCRIPTOR)
         release_id = descriptor["LINEAGE24_ACCEPTED_RELEASE_ID"]
@@ -708,6 +710,18 @@ def check_android(repo, report, staged_root, app):
 
     installed = installed_release(repo, report, descriptor, release_id)
     expected = installed[0] if installed is not None else None
+    if gapps_enabled and expected is not None:
+        gapps_desc_path = repo / gapps_image.ACCEPTED_DESCRIPTOR
+        if gapps_desc_path.exists():
+            try:
+                accepted_gapps = gapps_image.read_accepted(gapps_desc_path, ValueError)
+                if (
+                    accepted_gapps["LINEAGE24_ACCEPTED_GAPPS_RELEASE_ID"] == release_id
+                    and accepted_gapps[gapps_image.ARCHIVES_KEY] == "yes"
+                ):
+                    expected = accepted_gapps["LINEAGE24_ACCEPTED_GAPPS_SYSTEM_DISK_SHA256"]
+            except ValueError:
+                pass  # check_gapps reports the unreadable descriptor
     staged = staged_root
     staged_manifest = check_staged_system(
         report, release_id, descriptor, staged, f"the staged system ({label})"
@@ -1316,6 +1330,130 @@ def check_ksu(repo, report, staged_root, app):
     )
 
 
+# ------------------------------------------------------------------ GApps --
+
+
+def _check_gapps_tree(report, system_dir, accepted, stock_release, label):
+    try:
+        return gapps_image.verify_staged_system(
+            system_dir,
+            lambda msg: ValueError(msg),
+            accepted=accepted,
+            stock_release=stock_release,
+        )
+    except ValueError as error:
+        report.error(f"{label} has invalid or mismatched MindTheGapps files", str(error))
+        return None
+
+
+def check_gapps(repo, report, staged_root, app):
+    descriptor_path = repo / gapps_image.ACCEPTED_DESCRIPTOR
+    accepted = None
+    if descriptor_path.exists():
+        try:
+            accepted = gapps_image.read_accepted(descriptor_path, ValueError)
+        except ValueError as error:
+            report.error("the accepted GApps descriptor is unreadable", str(error))
+            return
+
+    staged_gapps = staged_root / gapps_image.GAPPS_DIRECTORY
+    packaged_gapps = (app / PACKAGED_SYSTEM / gapps_image.GAPPS_DIRECTORY) if app is not None else None
+    has_staged = os.path.lexists(staged_gapps)
+    has_packaged = packaged_gapps is not None and os.path.lexists(packaged_gapps)
+
+    if accepted is None:
+        if has_staged:
+            report.error(
+                "the staged system carries MindTheGapps files, but no GApps artifact is accepted",
+                f"{gapps_image.ACCEPTED_DESCRIPTOR} names none",
+            )
+        if has_packaged:
+            report.error(
+                "the packaged application carries MindTheGapps files, but no GApps artifact is accepted",
+                f"{gapps_image.ACCEPTED_DESCRIPTOR} names none",
+            )
+        if not has_staged and not has_packaged:
+            report.note("no MindTheGapps artifact is accepted, and the system carries none")
+        return
+
+    release_id = accepted["LINEAGE24_ACCEPTED_GAPPS_RELEASE_ID"]
+    label = f"the MindTheGapps artifact of {release_id}"
+    archives = accepted[gapps_image.ARCHIVES_KEY] == "yes"
+    try:
+        release = descriptor_of(repo, ANDROID_DESCRIPTOR)
+        release_directory = release["LINEAGE24_ACCEPTED_DIRECTORY_NAME"]
+        accepted_release = release["LINEAGE24_ACCEPTED_RELEASE_ID"]
+    except (ValueError, KeyError) as error:
+        report.error("the Android release descriptor is unreadable", str(error))
+        return
+    if accepted_release != release_id:
+        report.error(f"{label} is not for the accepted Android release {accepted_release}")
+        return
+
+    stock_release_dir = repo / INSTALLED_RELEASES / release_directory
+    stock_release = stock_release_dir if stock_release_dir.is_dir() else None
+
+    if not archives:
+        if has_staged:
+            report.error(
+                "the staged system carries MindTheGapps files, which no archive may yet",
+                f"{gapps_image.ACCEPTED_DESCRIPTOR} sets {gapps_image.ARCHIVES_KEY} to no",
+            )
+        if has_packaged:
+            report.error(
+                "the application carries MindTheGapps files, which no archive may yet",
+                f"{gapps_image.ACCEPTED_DESCRIPTOR} sets {gapps_image.ARCHIVES_KEY} to no",
+            )
+    else:
+        if not has_staged:
+            report.error(
+                f"{label} is accepted for archives, but the staged system carries no gapps/ directory",
+                f"{staged_gapps} is missing; stage with Andarium/scripts/stage-system-image.py",
+            )
+        else:
+            _check_gapps_tree(report, staged_root, accepted, stock_release, "the staged system")
+        if app is not None:
+            if not has_packaged:
+                report.error(
+                    f"{label} is accepted for archives, but the packaged system carries no gapps/ directory",
+                    f"{packaged_gapps} is missing",
+                )
+            else:
+                _check_gapps_tree(
+                    report, app / PACKAGED_SYSTEM, accepted, stock_release, "the packaged system"
+                )
+
+    installed = repo / INSTALLED_GAPPS / release_directory
+    if not installed.is_dir():
+        if archives or has_staged or has_packaged:
+            report.pend(
+                f"gapps-{release_id}",
+                f"{label} is not installed, so its generator inputs cannot be compared with this commit",
+                f"expected at {INSTALLED_GAPPS}/{release_directory} (install-release.py --gapps-artifact)",
+            )
+        return
+    try:
+        _, manifest = gapps_image.check_gapps_directory(installed, ValueError, accepted=accepted)
+    except ValueError as error:
+        report.error(f"the installed MindTheGapps artifact is not the accepted one: {error}")
+        return
+    changed = gapps_image.generator_changes(manifest, repo)
+    if not changed:
+        report.note(f"{label}: its generator inputs are the ones on this commit")
+        return
+    details = []
+    for path in changed:
+        details.append(path)
+        for line in commit_lines(commits_touching(repo, path)):
+            details.append(f"    {line}")
+    report.pend(
+        f"gapps-{release_id}",
+        f"{label} is behind this commit: {len(changed)} generator input"
+        f"{'s' if len(changed) != 1 else ''} differ from what it was built with",
+        *details,
+    )
+
+
 # ----------------------------------------------------------------- kernel --
 
 
@@ -1720,6 +1858,11 @@ def main(argv=None):
         help="check the KernelSU artifact and its staged/packaged ksu/ directory",
     )
     parser.add_argument(
+        "--gapps",
+        action="store_true",
+        help="check the MindTheGapps companion artifact and its staged/packaged gapps/ directory",
+    )
+    parser.add_argument(
         "--acknowledgements",
         action="store_true",
         help="check acknowledgement notices for --aot or --deckarium-image",
@@ -1741,9 +1884,10 @@ def main(argv=None):
         and not options.kernel
         and not options.aot
         and not options.ksu
+        and not options.gapps
     ):
         parser.error(
-            "name an artifact: --android-release, --deckarium-image, --kernel, --aot or --ksu"
+            "name an artifact: --android-release, --deckarium-image, --kernel, --aot, --ksu or --gapps"
         )
     if options.acknowledgements and not (options.aot or options.deckarium_image):
         parser.error(
@@ -1804,6 +1948,9 @@ def main(argv=None):
     if options.ksu:
         covered += [ksu_image.ACCEPTED_DESCRIPTOR, ANDROID_DESCRIPTOR,
                     *ksu_image.GENERATOR_INPUTS]
+    if options.gapps:
+        covered += [gapps_image.ACCEPTED_DESCRIPTOR, ANDROID_DESCRIPTOR,
+                    *gapps_image.GENERATOR_INPUTS]
     for name in options.kernel:
         kernel = KERNELS[name]
         covered += [
@@ -1827,7 +1974,7 @@ def main(argv=None):
 
     if options.android_release:
         staged = options.staged if options.staged is not None else repo / STAGED_SYSTEM
-        check_android(repo, report, staged, options.app)
+        check_android(repo, report, staged, options.app, gapps_enabled=options.gapps)
     release = options.configuration == "Release"
     if deckarium_notices:
         boot_pending = deckarium_acknowledgements.BOOT_BASE_PENDING
@@ -1849,6 +1996,9 @@ def main(argv=None):
     if options.ksu:
         staged = options.staged if options.staged is not None else repo / STAGED_SYSTEM
         check_ksu(repo, report, staged, options.app)
+    if options.gapps:
+        staged = options.staged if options.staged is not None else repo / STAGED_SYSTEM
+        check_gapps(repo, report, staged, options.app)
     return report.finish()
 
 
