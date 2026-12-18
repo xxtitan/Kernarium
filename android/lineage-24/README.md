@@ -798,12 +798,14 @@ Andarium additionally isolates unsigned proof images (`acceptance=unsigned-proof
 instance record schema 2): they never update populated instances and instances
 they create never update to another system (Erase is the way out).
 
-The pending target and snapshot name must match the recorded release ID.
-The snapshot's original build number and data layout must be valid before
-restoring the disk. An update finishes at first `sys.boot_completed` for the
-recorded release ID and system disk SHA-256, clearing the pending record and deleting the APFS
-clone `data.img.pre-<release_id>` (volumes without APFS
-clones refuse updates). The macOS launcher holds the installation lock while
+Startup rechecks the disk and update decision before writing. A retry or
+rollback applies only to the pending start it was planned for. The target
+and snapshot name must match the recorded release ID, and the snapshot's
+original build number and data layout must be valid before restoration.
+An update finishes at first `sys.boot_completed` for the recorded release ID
+and system disk SHA-256, clearing the pending record and deleting the APFS
+clone `data.img.pre-<release_id>` (volumes without APFS clones refuse
+updates). The macOS launcher holds the installation lock while
 changing the instance record and its snapshot, including at boot completion and
 shutdown. Future data layouts modify only the reserved gap, never moving `userdata`.
 

@@ -328,6 +328,57 @@ class InstanceFiles(unittest.TestCase):
                 (instance / updating.pending_update["snapshot"]).read_bytes(), b"before"
             )
 
+    def test_a_restore_cannot_switch_to_another_pending_update(self) -> None:
+        for explicit in (True, False):
+            with (
+                self.subTest(restore=explicit),
+                tempfile.TemporaryDirectory(prefix="android-instance-") as temporary,
+            ):
+                instance = Path(temporary) / "instance"
+                self.apply(instance, release("rel-a", 100, "a" * 64))
+                data = instance / "data.img"
+                data.write_bytes(b"before")
+                second = release()
+                _, pending = self.apply(instance, second)
+                target = second if explicit else release("rel-d", 400, "d" * 64)
+                decision = android_instance.decide(
+                    pending, True, True, target, android_instance.Flags(restore_snapshot=explicit)
+                )
+                self.assertEqual(decision.action, "restore" if explicit else "update")
+
+                data.write_bytes(b"second")
+                android_instance.booted(instance, second)
+                _, current = self.apply(instance, release("rel-c", 300, "c" * 64))
+                data.write_bytes(b"third")
+                with self.assertRaises(android_instance.InstanceError):
+                    android_instance.apply(instance, target, decision)
+                self.assertEqual(data.read_bytes(), b"third")
+                self.assertEqual(android_instance.read_state(instance), current)
+                self.assertEqual((instance / "data.img.pre-rel-c").read_bytes(), b"second")
+
+    def test_boot_and_retry_need_the_disk_the_plan_saw(self) -> None:
+        for retry in (False, True):
+            with (
+                self.subTest(retry=retry),
+                tempfile.TemporaryDirectory(prefix="android-instance-") as temporary,
+            ):
+                instance = Path(temporary) / "instance"
+                target = release("rel-a", 100, "a" * 64)
+                _, state = self.apply(instance, target)
+                data = instance / "data.img"
+                data.write_bytes(b"guest data")
+                if retry:
+                    target = release()
+                    _, state = self.apply(instance, target)
+                plan = android_instance.decide(
+                    state, True, retry, target, android_instance.Flags(retry=retry)
+                )
+                self.assertEqual(plan.action, "retry" if retry else "boot")
+                data.unlink()
+                with self.assertRaises(android_instance.InstanceError):
+                    android_instance.apply(instance, target, plan)
+                self.assertEqual(android_instance.read_state(instance), state)
+
     def test_an_update_snapshots_with_a_clone_and_records_where_it_came_from(self) -> None:
         with tempfile.TemporaryDirectory(prefix="android-instance-") as temporary:
             instance = Path(temporary) / "instance"

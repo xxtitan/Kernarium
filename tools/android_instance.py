@@ -322,6 +322,8 @@ class Flags:
 class Decision:
     action: str
     reason: str
+    # A retry or rollback is specific to the pending start the plan saw.
+    pending_start: State | None = None
 
 
 ACTIONS = (
@@ -366,7 +368,7 @@ def decide(
         if flags.restore_snapshot:
             if not snapshot_exists:
                 return Decision("refuse_conflict", "the update's snapshot is missing")
-            return Decision("restore", "the data the update started from is put back")
+            return Decision("restore", "the data the update started from is put back", state)
         if flags.retry:
             if (
                 release.release_id != pending["to_release_id"]
@@ -377,7 +379,7 @@ def decide(
                     "refuse_conflict",
                     "a retry boots the release whose update did not complete",
                 )
-            return Decision("retry", "the update boots again, its snapshot kept")
+            return Decision("retry", "the update boots again, its snapshot kept", state)
         newer = build_order(release.build_number) > build_order(state.build_number)
         if release.release_id != state.release_id and newer:
             if not snapshot_exists:
@@ -389,6 +391,7 @@ def decide(
             return Decision(
                 "update" if release.data_layout == pending["from"]["data_layout"] else "migrate",
                 "the unfinished update's data is restored before starting the newer release",
+                state,
             )
         return Decision(
             "refuse_pending",
@@ -551,12 +554,12 @@ def apply(
     under the installation's lock, so that it neither interleaves
     with a start's preparation of the disk and its identity nor leaves an
     identity that a start made meanwhile. The decision was made before the
-    lock was taken, so a create, restore or update is checked again under it: another
-    start may have made what this one would delete."""
+    lock was taken. Check it again under the lock: another start may have
+    made what this one would delete."""
     if decision.action.startswith("refuse"):
         raise InstanceError(decision.reason)
     with installation_lock(instance):
-        _revalidate(instance, decision)
+        _refuse_locked(instance)
         return _apply(instance, release, decision, now=now)
 
 
@@ -567,23 +570,6 @@ def _refuse_locked(instance: Path) -> None:
     reason = locked_folder(instance)
     if reason is not None:
         raise InstanceError(reason)
-
-
-def _revalidate(instance: Path, decision: Decision) -> None:
-    """Refuse a reset, create or restore whose ground has changed since it
-    was decided, before it deletes anything. A reset is the person's explicit
-    request and deletes whatever is there, except a locked installation."""
-    _refuse_locked(instance)
-    if decision.action == "create" and (instance / DATA_DISK).is_file():
-        raise InstanceError(
-            "a data disk appeared while this start waited for the installation "
-            "(another start created it): start again"
-        )
-    if decision.action == "restore":
-        if not has_snapshot(instance, read_state(instance)):
-            raise InstanceError(
-                "the unfinished update ended while this start waited for the installation: start again"
-            )
 
 
 def _apply(
@@ -599,11 +585,37 @@ def _apply(
     if action == "reset":
         for entry in [data, instance / STATE_FILE, *instance.glob(SNAPSHOT_PREFIX + "*")]:
             entry.unlink(missing_ok=True)
-        remove_identity(instance)
         action = "create"
-    if action == "restore":
-        state = read_state(instance)
-        assert state is not None and state.pending_update is not None
+    if action == "create":
+        if data.is_file():
+            raise InstanceError(
+                "a data disk appeared while this start waited for the installation "
+                "(another start created it): start again"
+            )
+        data.unlink(missing_ok=True)
+        # A disk made at the next start is a new installation, whatever
+        # identity an earlier one left beside it.
+        remove_identity(instance)
+        state = _new_state(release, when)
+        write_state(instance, state)
+        return state
+    state = read_state(instance)
+    if state is None:
+        raise InstanceError("the instance changed after the start was planned")
+    current = decide(
+        state,
+        data.is_file(),
+        has_snapshot(instance, state),
+        release,
+        Flags(retry=action == "retry", restore_snapshot=action == "restore"),
+    )
+    if current.action != action or current.pending_start != decision.pending_start:
+        raise InstanceError("the instance changed after the start was planned: start again")
+    if action in ("boot", "retry"):
+        updated = replace(state, last_booted=when)
+        write_state(instance, updated)
+        return updated
+    if state.pending_update is not None:
         snapshot = instance / state.pending_update["snapshot"]
         _replace_with_clone(snapshot, data)
         origin = state.pending_update["from"]
@@ -623,34 +635,6 @@ def _apply(
         # The data is back; the release now decides afresh.
         again = decide(restored, True, False, release)
         return apply(instance, release, again, now=now)
-    if action == "create":
-        instance.mkdir(parents=True, exist_ok=True)
-        data.unlink(missing_ok=True)
-        # A disk made at the next start is a new installation, whatever
-        # identity an earlier one left beside it.
-        remove_identity(instance)
-        state = _new_state(release, when)
-        write_state(instance, state)
-        return state
-    state = read_state(instance)
-    if state is None:
-        raise InstanceError("the instance changed after the start was planned")
-    if action in ("boot", "retry"):
-        if not state.matches(release):
-            raise InstanceError("the system disk changed after the start was planned")
-        updated = replace(state, last_booted=when)
-        write_state(instance, updated)
-        return updated
-    assert action in ("update", "migrate")
-    if decide(state, data.is_file(), has_snapshot(instance, state), release).action != action:
-        raise InstanceError("the update changed after the start was planned: start again")
-    if state.pending_update is not None:
-        return apply(
-            instance,
-            release,
-            Decision("restore", "restore the data before the unfinished update"),
-            now=now,
-        )
     name = snapshot_name(release.release_id)
     _replace_with_clone(data, instance / name)
     if action == "migrate":

@@ -336,6 +336,41 @@ struct InstanceFileTests {
         #expect(try Data(contentsOf: files.snapshot(for: target.releaseID)) == Data("android data".utf8))
     }
 
+    @Test(arguments: [true, false])
+    func aRestoreCannotSwitchToAnotherPendingUpdate(explicit: Bool) throws {
+        let (files, root, _) = try started()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let second = release()
+        try files.apply(files.decide(for: second), release: second)
+        let target = explicit ? second : release("rel-d", build: 400, sha: String(repeating: "d", count: 64))
+        let decision = try files.decide(for: target, flags: InstanceFlags(restoreSnapshot: explicit))
+        #expect(decision.action == (explicit ? .restore : .update))
+
+        try Data("second".utf8).write(to: files.data)
+        try files.booted(release: second)
+        let third = release("rel-c", build: 300, sha: String(repeating: "c", count: 64))
+        let current = try files.apply(files.decide(for: third), release: third)
+        try Data("third".utf8).write(to: files.data)
+        #expect(throws: InstanceError.self) { try files.apply(decision, release: target) }
+        #expect(try Data(contentsOf: files.data) == Data("third".utf8))
+        #expect(try files.readState() == current)
+        #expect(try Data(contentsOf: files.snapshot(for: third.releaseID)) == Data("second".utf8))
+    }
+
+    @Test(arguments: [false, true])
+    func bootAndRetryNeedTheDiskThePlanSaw(retry: Bool) throws {
+        let (files, root, first) = try started()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = retry ? release() : first
+        if retry { try files.apply(files.decide(for: target), release: target) }
+        let plan = try files.decide(for: target, flags: InstanceFlags(retry: retry))
+        #expect(plan.action == (retry ? .retry : .boot))
+        let state = try files.readState()
+        try FileManager.default.removeItem(at: files.data)
+        #expect(throws: InstanceError.self) { try files.apply(plan, release: target) }
+        #expect(try files.readState() == state)
+    }
+
     @Test func anUpdateSnapshotsTheDataAndCompletingItDeletesTheSnapshot() throws {
         let (files, root, _) = try started()
         defer { try? FileManager.default.removeItem(at: root) }

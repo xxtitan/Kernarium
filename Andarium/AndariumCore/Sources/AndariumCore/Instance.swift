@@ -418,10 +418,13 @@ public struct InstanceFlags: Equatable, Sendable {
 public struct InstanceDecision: Equatable, Sendable {
     public var action: InstanceAction
     public var reason: String
+    /// A retry or rollback is specific to the pending start the plan saw.
+    fileprivate let pendingStart: InstanceState?
 
-    public init(_ action: InstanceAction, _ reason: String) {
+    public init(_ action: InstanceAction, _ reason: String, pendingStart: InstanceState? = nil) {
         self.action = action
         self.reason = reason
+        self.pendingStart = pendingStart
     }
 }
 
@@ -466,14 +469,14 @@ public enum InstanceRules {
                 guard snapshotExists else {
                     return InstanceDecision(.refuseConflict, "The update's snapshot is missing.")
                 }
-                return InstanceDecision(.restore, "The data the update started from is put back.")
+                return InstanceDecision(.restore, "The data the update started from is put back.", pendingStart: state)
             }
             if flags.retry {
                 guard release.releaseID == pending.toReleaseID, release.systemDiskSHA256 == state.systemDiskSHA256,
                       dataDiskExists else {
                     return InstanceDecision(.refuseConflict, "A retry starts the system whose update did not complete.")
                 }
-                return InstanceDecision(.retry, "The update starts again, its snapshot kept.")
+                return InstanceDecision(.retry, "The update starts again, its snapshot kept.", pendingStart: state)
             }
             if release.releaseID != state.releaseID, BuildNumber.isOlder(state.buildNumber, than: release.buildNumber) {
                 guard snapshotExists else {
@@ -484,7 +487,7 @@ public enum InstanceRules {
                 }
                 return InstanceDecision(
                     release.dataLayout == pending.from.dataLayout ? .update : .migrate,
-                    "The unfinished update's data is restored before starting the newer system."
+                    "The unfinished update's data is restored before starting the newer system.", pendingStart: state
                 )
             }
             return InstanceDecision(
@@ -675,17 +678,18 @@ public struct InstanceFiles: Sendable {
 
     /// The decision's inputs as the files have them.
     public func decide(for release: ReleaseIdentity, flags: InstanceFlags = InstanceFlags()) throws -> InstanceDecision {
-        try decide(for: release, state: readState(), flags: flags)
+        try plan(for: release, state: readState(), flags: flags).decision
     }
 
-    private func decide(
-        for release: ReleaseIdentity, state: InstanceState?, flags: InstanceFlags = InstanceFlags()
-    ) -> InstanceDecision {
-        InstanceRules.decide(
+    private func plan(
+        for release: ReleaseIdentity, state: InstanceState?, flags: InstanceFlags
+    ) -> (decision: InstanceDecision, snapshot: URL?) {
+        let snapshot = updateSnapshot(for: state)
+        let decision = InstanceRules.decide(
             state: state, dataDiskExists: FileManager.default.fileExists(atPath: data.path),
-            snapshotExists: updateSnapshot(for: state) != nil,
-            release: release, flags: flags
+            snapshotExists: snapshot != nil, release: release, flags: flags
         )
+        return (decision, snapshot)
     }
 
     /// An APFS clone renamed over `destination`: instant, it costs only the
@@ -803,30 +807,6 @@ public struct InstanceFiles: Sendable {
             try? removeAll()
             action = .create
         }
-        if action == .restore {
-            guard let current = try readState(), let pending = current.pendingUpdate else {
-                throw InstanceError.refused("No update is pending.")
-            }
-            guard let snapshot = updateSnapshot(for: current) else {
-                throw InstanceError.refused("The update's snapshot is missing.")
-            }
-            // The data it puts back may hold partial files of earlier runs.
-            try PartialSweepLedger.markOwed(in: directory)
-            try Self.clone(snapshot, to: data)
-            var restored = InstanceState(
-                dataLayout: pending.from.dataLayout, releaseID: pending.from.releaseID,
-                buildFingerprint: pending.from.buildFingerprint, buildIncremental: pending.from.buildIncremental,
-                systemDiskSHA256: pending.from.systemDiskSHA256, createdWith: current.createdWith,
-                lastBooted: pending.from.lastBooted, keyStore: pending.from.keyStore
-            )
-            restored.lastCompleted = current.lastCompleted
-            try write(restored)
-            try? manager.removeItem(at: snapshot)
-            // The data is back and nothing else happens: the next start
-            // decides afresh from the restored record, which for the release
-            // that was updating is the update again.
-            return restored
-        }
         if action == .create {
             try manager.createDirectory(at: directory, withIntermediateDirectories: true)
             // The decision to create said no disk was here; a disk that has
@@ -851,20 +831,31 @@ public struct InstanceFiles: Sendable {
             return created
         }
         guard var current = try readState() else { throw InstanceError.state("This virtual machine has no instance.json.") }
+        let flags = InstanceFlags(retry: action == .retry, restoreSnapshot: action == .restore)
+        let (fresh, snapshot) = plan(for: release, state: current, flags: flags)
+        guard fresh.action == action, fresh.pendingStart == decision.pendingStart else {
+            throw InstanceError.refused("The virtual machine changed after the start was planned. Start again.")
+        }
         if action == .boot || action == .retry {
-            guard current.matches(release) else {
-                throw InstanceError.refused("The system disk changed after the start was planned.")
-            }
             current.lastBooted = when
             try write(current)
             return current
         }
-        precondition(action == .update || action == .migrate)
-        guard decide(for: release, state: current).action == action else {
-            throw InstanceError.refused("The update changed after the start was planned. Start again.")
-        }
-        if current.pendingUpdate != nil {
-            try apply(InstanceDecision(.restore, "Restore the data before the unfinished update."), release: release, now: now)
+        if let pending = current.pendingUpdate, let snapshot {
+            // The data it puts back may hold partial files of earlier runs.
+            try PartialSweepLedger.markOwed(in: directory)
+            try Self.clone(snapshot, to: data)
+            var restored = InstanceState(
+                dataLayout: pending.from.dataLayout, releaseID: pending.from.releaseID,
+                buildFingerprint: pending.from.buildFingerprint, buildIncremental: pending.from.buildIncremental,
+                systemDiskSHA256: pending.from.systemDiskSHA256, createdWith: current.createdWith,
+                lastBooted: pending.from.lastBooted, keyStore: pending.from.keyStore
+            )
+            restored.lastCompleted = current.lastCompleted
+            try write(restored)
+            try? manager.removeItem(at: snapshot)
+            // An explicit restore ends here. A newer release plans its update from the restored data.
+            if action == .restore { return restored }
             return try apply(decide(for: release), release: release, now: now)
         }
         if action == .migrate {
