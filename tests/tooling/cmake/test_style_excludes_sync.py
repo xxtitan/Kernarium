@@ -288,6 +288,32 @@ class ExclusionTests(unittest.TestCase):
         self.put(AOT, 'GENERATOR_INPUTS = ("aot/generator.py", "aot/new.py")\n')
         self.command("--verify", error="missing exclusion: aot/new.py")
 
+    def test_companion_generators_hold_their_own_inputs(self):
+        self.command("--write")
+        self.track("tools/ksu.py")
+        self.track("tools/gapps.py")
+        self.track("tools/art.py")
+        self.track(
+            "android/lineage-24/tools/ksu_image.py",
+            'GENERATOR_INPUTS = ("tools/ksu.py",)\n',
+        )
+        self.track(
+            "android/lineage-24/tools/gapps_image.py",
+            'GENERATOR_INPUTS_V1 = ("tools/gapps.py",)\n'
+            'GENERATOR_INPUTS = (*GENERATOR_INPUTS_V1, "tools/art.py")\n',
+        )
+        self.command("--verify", error="missing exclusion: tools/art.py")
+        self.command("--write")
+        manifest = (self.root / MANIFEST).read_text()
+        self.assertIn("deferred\ttools/ksu.py\tKernelSU artifact", manifest)
+        for name in ("gapps", "art"):
+            self.assertIn(f"deferred\ttools/{name}.py\tGApps artifact", manifest)
+
+    def test_a_companion_cannot_compute_its_input_paths(self):
+        source = "android/lineage-24/tools/gapps_image.py"
+        self.track(source, 'GENERATOR_INPUTS = (*compute(), "tools/art.py")\n')
+        self.command("--write", error=source)
+
     def test_android_input_excluded_subrow_still_hashed(self):
         self.command("--write")
         manifest = (self.root / MANIFEST).read_text()

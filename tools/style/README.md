@@ -14,7 +14,7 @@ or a digest record pinning source, or renaming or deleting a listed file, run
 projections. The static root EditorConfig supplies editing hints.
 
 `sync-excludes.py --verify-commit <revision>` checks a commit for changes to
-[Android release](../../android/lineage-24/README.md),
+the [Android release and its KernelSU and GApps companions](../../android/lineage-24/README.md),
 [Deckarium image](../rootfs/steam-x86_64/README.md),
 [AOT artifact](../../docs/architecture.md#ahead-of-time-code), and other
 byte-pinned inputs. `shell-dialects.tsv` gives the dialect of sourced scripts.
