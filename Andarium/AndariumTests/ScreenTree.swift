@@ -90,9 +90,11 @@ enum ScreenTree {
     }
 
     static func tap(_ title: String, on alert: UIAlertController) async -> Bool {
-        guard let button = await eventually({
-            alert.isBeingPresented ? nil : control(labelled: title, in: alert.view)
-        }) else { return false }
+        guard
+            let button = await eventually({
+                alert.isBeingPresented ? nil : control(labelled: title, in: alert.view)
+            })
+        else { return false }
         return activate(button, over: alert)
     }
 

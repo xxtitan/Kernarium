@@ -362,7 +362,8 @@ extension InstanceState: Codable {
 
     private static func validate(build: String, layout: Int) throws {
         guard layout > 0, build.range(of: #"^[1-9][0-9]{0,9}\z"#, options: .regularExpression) != nil else {
-            throw InstanceError.state("This virtual machine's instance.json has an invalid data layout or build number.")
+            throw InstanceError.state(
+                "This virtual machine's instance.json has an invalid data layout or build number.")
         }
     }
 

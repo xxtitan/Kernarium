@@ -39,7 +39,8 @@ final class RootManagerShell: GuestShell, @unchecked Sendable {
             return GuestShellOutput(text: "Starting: Intent { cmp=\(component) }\n", exitCode: 0)
         }
         if command.hasPrefix("dumpsys activity activities") {
-            return GuestShellOutput(text: "  topDisplayFocusedRootTask=Task{4125ccd #6 type=standard A=10126:\(package)}\n", exitCode: 0)
+            return GuestShellOutput(
+                text: "  topDisplayFocusedRootTask=Task{4125ccd #6 type=standard A=10126:\(package)}\n", exitCode: 0)
         }
         return GuestShellOutput(text: "", exitCode: 0)
     }
@@ -204,9 +205,10 @@ final class RootStartTests {
         let package = "me.weishu.kernelsu"
         let shell = RootManagerShell(listing: "", package: package)
         let (model, driver) = model(rootOn: false, shell: shell)
-        let dual = try #require(RootRelease(
-            magisk: release.magisk,
-            kernelsu: .init(versionName: "v3.3.2", versionCode: 32_767, apkPath: "ksu/manager.apk")))
+        let dual = try #require(
+            RootRelease(
+                magisk: release.magisk,
+                kernelsu: .init(versionName: "v3.3.2", versionCode: 32_767, apkPath: "ksu/manager.apk")))
         driver.rootRelease = dual
         model.availableRootProviders = dual.availableProviders
         model.confirmRoot(.kernelsu)
@@ -223,9 +225,10 @@ final class RootStartTests {
     @Test func theConfirmedProviderIsTheOneStartedAndInstalled() async throws {
         let shell = RootManagerShell(listing: "")
         let (model, driver) = model(rootOn: true, shell: shell)
-        let dual = try #require(RootRelease(
-            magisk: release.magisk,
-            kernelsu: .init(versionName: "v3.3.2", versionCode: 32_767, apkPath: "ksu/manager.apk")))
+        let dual = try #require(
+            RootRelease(
+                magisk: release.magisk,
+                kernelsu: .init(versionName: "v3.3.2", versionCode: 32_767, apkPath: "ksu/manager.apk")))
         driver.rootRelease = dual
         model.availableRootProviders = dual.availableProviders
         model.guest?.root.startProvider = .magisk

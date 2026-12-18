@@ -719,7 +719,9 @@ struct InstanceFileTests {
         #expect(identity.releaseID == "20261102-los24-r5" && identity.buildNumber == 1_793_463_711)
         #expect(identity.dataLayout == 1 && identity.minimumGiB == 4 && identity.defaultGiB == 8 && identity.maximumGiB == 64)
         let fractional = manifest.replacingOccurrences(of: "1793463711", with: "72.1")
-        #expect(throws: InstanceError.self) { try ReleaseIdentity(manifest: Data(fractional.utf8), layout: Data(layout.utf8)) }
+        #expect(throws: InstanceError.self) {
+            try ReleaseIdentity(manifest: Data(fractional.utf8), layout: Data(layout.utf8))
+        }
         #expect(!ReleaseIdentity.releaseIDIsValid("rel-b\n"))
         #expect(!ReleaseIdentity.sha256IsValid(String(repeating: "c", count: 64) + "\n"))
         // A manifest of an earlier schema has no build number.

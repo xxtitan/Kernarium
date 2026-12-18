@@ -120,7 +120,8 @@ struct RootReleaseTests {
         try Data("not root's app".utf8).write(to: folder.appendingPathComponent("outside.apk"))
         // A NUL ends the name the filesystem is given: this component is ".." to it and not to Swift.
         let sneaky = "root/..\u{0}x/outside.apk"
-        #expect(RootRelease(manifest: manifest(apk: sneaky))?.magisk?.apkPath == sneaky, "the manifest reader sees a name")
+        #expect(
+            RootRelease(manifest: manifest(apk: sneaky))?.magisk?.apkPath == sneaky, "the manifest reader sees a name")
         #expect(RootRelease.carried(in: folder, manifest: manifest(apk: sneaky)) == nil)
         let release = RootRelease(versionName: "v31.1", versionCode: 31_100, apkPath: sneaky)
         #expect(throws: POSIXError.self) { try release.openApk(for: .magisk, in: folder, capacity: 16) }

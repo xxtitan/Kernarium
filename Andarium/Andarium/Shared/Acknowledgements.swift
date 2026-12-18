@@ -86,7 +86,8 @@ struct LicenseView: View {
 
     var body: some View {
         GuestLicenseView(
-            projectID: projectID, acknowledgements: .bundled, rootCarried: model.availableRootProviders.contains(.magisk),
+            projectID: projectID, acknowledgements: .bundled,
+            rootCarried: model.availableRootProviders.contains(.magisk),
             copyrightLabel: String(localized: "Copyright"), licenseLabel: String(localized: "License"),
             projectName: \.displayName, introduction: \.introduction,
             destination: InfoPage.license,
