@@ -289,7 +289,9 @@ class InstanceFiles(unittest.TestCase):
                 android_instance.apply(instance, target, decision)
             self.assertEqual(data.read_bytes(), b"guest writes")
             self.assertEqual(android_instance.read_state(instance), updating)
-            self.assertEqual((instance / updating.pending_update["snapshot"]).read_bytes(), b"before")
+            self.assertEqual(
+                (instance / updating.pending_update["snapshot"]).read_bytes(), b"before"
+            )
 
     def test_an_update_snapshots_with_a_clone_and_records_where_it_came_from(self) -> None:
         with tempfile.TemporaryDirectory(prefix="android-instance-") as temporary:

@@ -9,8 +9,6 @@ inputs: no third-party binary is tracked in the repository.
 
 from __future__ import annotations
 
-__import__("sys").dont_write_bytecode = True
-
 import argparse
 import gzip
 import hashlib
@@ -20,7 +18,6 @@ import os
 import re
 import runpy
 import shutil
-import stat
 import subprocess
 import sys
 import tarfile
@@ -30,11 +27,19 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
+sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[3]
 
 
 def configure(source_root: Path) -> None:
-    global ROOT, contract_checks, kernel_series, ksu_image, magisk_fixture, magisk_image, release_inputs
+    global \
+        ROOT, \
+        contract_checks, \
+        kernel_series, \
+        ksu_image, \
+        magisk_fixture, \
+        magisk_image, \
+        release_inputs
     ROOT = source_root.resolve()
     for path in (
         ROOT / "tests/tooling/android",
@@ -70,7 +75,9 @@ MANAGER_CERTIFICATE = b"synthetic manager certificate"
 MANAGER_CERTIFICATE_SHA256 = hashlib.sha256(MANAGER_CERTIFICATE).hexdigest()
 
 
-def run_py(script: Path, *arguments: object, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+def run_py(
+    script: Path, *arguments: object, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     merged = None if env is None else {**os.environ, **env}
     return subprocess.run(
         [sys.executable, "-B", str(script), *map(str, arguments)],
@@ -100,7 +107,9 @@ class SyntheticKsuFixture:
         (self.release / "boot").mkdir()
 
         self.stock_entries = magisk_fixture.stock_entries()
-        raw_cpio = magisk_fixture.newc_dump(self.stock_entries, order=list(self.stock_entries), tail=128)
+        raw_cpio = magisk_fixture.newc_dump(
+            self.stock_entries, order=list(self.stock_entries), tail=128
+        )
         if compression == "lz4":
             encoded = magisk_fixture.lz4_legacy(raw_cpio)
         elif compression == "gzip":
@@ -115,7 +124,9 @@ class SyntheticKsuFixture:
         system_padded = system_part + b"\0" * ((-len(system_part)) % 4096)
         disk = bytes(start) + self.stock_boot + bytes(recovery) + system_padded + bytes(16384)
         (self.release / "guest/system.img").write_bytes(disk)
-        (self.release / "boot/kernel-command-line.txt").write_text("init=/init console=ttyS0\n", encoding="utf-8")
+        (self.release / "boot/kernel-command-line.txt").write_text(
+            "init=/init console=ttyS0\n", encoding="utf-8"
+        )
 
         file_type = "0fc63daf-8483-4772-8e79-3d69d8477de4"
         layout = {
@@ -157,7 +168,9 @@ class SyntheticKsuFixture:
                     },
                 ],
             },
-            "data_disk": {"partitions": [{"name": "misc"}, {"name": "metadata"}, {"name": "userdata"}]},
+            "data_disk": {
+                "partitions": [{"name": "misc"}, {"name": "metadata"}, {"name": "userdata"}]
+            },
         }
         layout_text = json.dumps(layout, indent=2) + "\n"
         (self.release / "guest/partition-layout.json").write_text(layout_text, encoding="utf-8")
@@ -276,7 +289,10 @@ class PinTests(unittest.TestCase):
                 for patch in series.patches:
                     if makefile.encode() in patch.read_bytes():
                         subprocess.run(
-                            ["git", "apply", f"--include={makefile}", str(patch)], cwd=work, check=True, timeout=30
+                            ["git", "apply", f"--include={makefile}", str(patch)],
+                            cwd=work,
+                            check=True,
+                            timeout=30,
                         )
             # Ask make for the compiler flags of the replayed driver, including any later changes.
             flags = subprocess.run(
@@ -288,7 +304,11 @@ class PinTests(unittest.TestCase):
                 check=True,
                 timeout=30,
             ).stdout.splitlines()
-        defines = dict(flag.removeprefix("-D").split("=", 1) for flag in flags if flag.startswith("-D") and "=" in flag)
+        defines = dict(
+            flag.removeprefix("-D").split("=", 1)
+            for flag in flags
+            if flag.startswith("-D") and "=" in flag
+        )
         self.assertEqual(int(defines["KSU_VERSION"], 0), pin.kernelsu_version_code)
         self.assertEqual(defines["KSU_PACKAGE_NAME"], f'"{pin.kernelsu_package_name}"')
         self.assertEqual(defines["EXPECTED_HASH"], f'"{pin.kernelsu_certificate_sha256}"')
@@ -311,10 +331,26 @@ class PinTests(unittest.TestCase):
         for label, edit in (
             ("schema", lambda t: t.replace("SCHEMA=2", "SCHEMA=1")),
             ("name", lambda t: t.replace("'KernelSU'", "'Other'")),
-            ("version", lambda t: t.replace("LINEAGE24_KERNELSU_VERSION='v", "LINEAGE24_KERNELSU_VERSION='")),
-            ("package", lambda t: t.replace("KERNELSU_PACKAGE_NAME='", "KERNELSU_PACKAGE_NAME='x..")),
-            ("certificate", lambda t: t.replace("KERNELSU_CERTIFICATE_SHA256='", "KERNELSU_CERTIFICATE_SHA256='z")),
-            ("certificate size", lambda t: re.sub(r"CERTIFICATE_SIZE=[0-9]+", "CERTIFICATE_SIZE=1025", t)),
+            (
+                "version",
+                lambda t: t.replace(
+                    "LINEAGE24_KERNELSU_VERSION='v", "LINEAGE24_KERNELSU_VERSION='"
+                ),
+            ),
+            (
+                "package",
+                lambda t: t.replace("KERNELSU_PACKAGE_NAME='", "KERNELSU_PACKAGE_NAME='x.."),
+            ),
+            (
+                "certificate",
+                lambda t: t.replace(
+                    "KERNELSU_CERTIFICATE_SHA256='", "KERNELSU_CERTIFICATE_SHA256='z"
+                ),
+            ),
+            (
+                "certificate size",
+                lambda t: re.sub(r"CERTIFICATE_SIZE=[0-9]+", "CERTIFICATE_SIZE=1025", t),
+            ),
             ("digest", lambda t: t.replace("KERNELSU_APK_SHA256='", "KERNELSU_APK_SHA256='z")),
             ("zero size", lambda t: re.sub(r"APK_SIZE=[0-9]+", "APK_SIZE=0", t)),
         ):
@@ -333,9 +369,13 @@ class ManagerTests(unittest.TestCase):
         initialize = self.manager["initialize"]
         check = self.manager["check_identity"]
         pin = ksu_image.read_pin(ksu_image.PIN_PATH, ValueError)
-        with tempfile.TemporaryDirectory() as work, mock.patch.dict(
-            initialize.__globals__, keytool=mock.Mock(return_value=MANAGER_CERTIFICATE)
-        ), mock.patch("sys.stdout", new_callable=io.StringIO):
+        with (
+            tempfile.TemporaryDirectory() as work,
+            mock.patch.dict(
+                initialize.__globals__, keytool=mock.Mock(return_value=MANAGER_CERTIFICATE)
+            ),
+            mock.patch("sys.stdout", new_callable=io.StringIO),
+        ):
             directory = Path(work) / "identity"
             initialize(directory)
             package = (directory / "package-name").read_text().strip()
@@ -363,7 +403,10 @@ class ManagerTests(unittest.TestCase):
             source = Path(work) / "smali/Settings.smali"
             source.parent.mkdir()
             source.write_text(
-                f'"{old}.fileprovider"\n" uninstall --package-name {old}"\n' + read * 2 + module + write,
+                f'"{old}.fileprovider"\n" uninstall --package-name {old}"\n'
+                + read * 2
+                + module
+                + write,
                 encoding="utf-8",
             )
             self.manager["configure_manager"](Path(work), new)
@@ -401,7 +444,9 @@ class ManagerTests(unittest.TestCase):
                 self.assertEqual(archive.read("resources.arsc"), (new + "\0").encode("utf-16le"))
                 self.assertEqual(archive.read("res/Xy.xml"), b"first")
                 self.assertEqual(archive.read("res/xY.xml"), b"second")
-                self.assertEqual(archive.read(ksu_image.KSUD_MEMBER), f"{new}/{old}.ui.MainActivity".encode())
+                self.assertEqual(
+                    archive.read(ksu_image.KSUD_MEMBER), f"{new}/{old}.ui.MainActivity".encode()
+                )
 
 
 class HostBootstrapStubs:
@@ -579,14 +624,37 @@ raise SystemExit(2)
         helper.write_text(self.HELPER, encoding="utf-8")
         self.bin_dir = root / "system/bin"
         self.bin_dir.mkdir(parents=True, exist_ok=True)
-        for tool in ("truncate", "mke2fs", "e2fsck", "mount", "umount", "mountpoint", "chcon", "sync", "losetup"):
+        for tool in (
+            "truncate",
+            "mke2fs",
+            "e2fsck",
+            "mount",
+            "umount",
+            "mountpoint",
+            "chcon",
+            "sync",
+            "losetup",
+        ):
             wrapper = self.bin_dir / tool
             wrapper.write_text(
                 f'#!/bin/sh\nexec "{sys.executable}" -B "{helper}" {tool} "$@"\n',
                 encoding="utf-8",
             )
             wrapper.chmod(0o755)
-        for host_tool in ("tar", "unzip", "cp", "mkdir", "rm", "mv", "ln", "chmod", "stat", "cut", "grep", "basename"):
+        for host_tool in (
+            "tar",
+            "unzip",
+            "cp",
+            "mkdir",
+            "rm",
+            "mv",
+            "ln",
+            "chmod",
+            "stat",
+            "cut",
+            "grep",
+            "basename",
+        ):
             found = shutil.which(host_tool)
             if found:
                 (self.bin_dir / host_tool).symlink_to(found)
@@ -599,14 +667,20 @@ raise SystemExit(2)
         path = self.state / "events.jsonl"
         if not path.is_file():
             return []
-        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        return [
+            json.loads(line)
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
 
     def image_fs_root(self, img_path: Path) -> Path:
         meta = json.loads(img_path.read_text(encoding="utf-8"))
         return self.state / "fs" / meta["fs_id"]
 
 
-def zygisk_next_unmount_targets(mounts: dict[str, dict], module_dir: str) -> tuple[str | None, list[str]]:
+def zygisk_next_unmount_targets(
+    mounts: dict[str, dict], module_dir: str
+) -> tuple[str | None, list[str]]:
     """Reproduce Zygisk Next's revert_unmount_ksu() over a mount table.
 
     The injector records the source of the module directory's mount, then unmounts
@@ -652,7 +726,9 @@ class BootstrapTests(unittest.TestCase):
             env.pop(key, None)
         if extra_env:
             env.update(extra_env)
-        return subprocess.run(["/bin/sh", "-c", script], capture_output=True, text=True, check=False, env=env)
+        return subprocess.run(
+            ["/bin/sh", "-c", script], capture_output=True, text=True, check=False, env=env
+        )
 
     def test_binds_loop_backed_env_image_without_sharing_userdata_source(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
@@ -744,7 +820,9 @@ class BootstrapTests(unittest.TestCase):
             self.assertEqual(list((env / "modules_update").iterdir()), [])
             for module, mark in (("fresh", None), ("kept_off", "disable"), ("going", "remove")):
                 installed = root / "data/adb/modules" / module
-                self.assertEqual((installed / "module.prop").read_text(encoding="utf-8"), "id=new\n")
+                self.assertEqual(
+                    (installed / "module.prop").read_text(encoding="utf-8"), "id=new\n"
+                )
                 self.assertTrue((installed / "action.sh").is_file())
                 self.assertTrue((installed / "webroot").is_dir())
                 self.assertFalse((installed / "update").exists())
@@ -762,9 +840,13 @@ class BootstrapTests(unittest.TestCase):
             (legacy / "post-fs-data.d").mkdir(parents=True)
             (legacy / "service.d").mkdir(parents=True)
             (legacy / ".seeded_builtins").write_text("meta-overlayfs\nReSuSFS\n", encoding="utf-8")
-            (legacy / "modules/playintegrityfix/module.prop").write_text("version=v18\n", encoding="utf-8")
+            (legacy / "modules/playintegrityfix/module.prop").write_text(
+                "version=v18\n", encoding="utf-8"
+            )
             (legacy / "modules/playintegrityfix/disable").write_text("", encoding="utf-8")
-            (legacy / "modules_update/playintegrityfix/module.prop").write_text("version=v19\n", encoding="utf-8")
+            (legacy / "modules_update/playintegrityfix/module.prop").write_text(
+                "version=v19\n", encoding="utf-8"
+            )
             (legacy / "service.d/.zn_cleanup.sh").write_text("#!/bin/sh\n", encoding="utf-8")
 
             xcp_log = root / "xcp.log"
@@ -786,7 +868,9 @@ class BootstrapTests(unittest.TestCase):
                 b"sparse-ext4-payload",
             )
             self.assertEqual(
-                (root / "data/adb/modules/playintegrityfix/module.prop").read_text(encoding="utf-8"),
+                (root / "data/adb/modules/playintegrityfix/module.prop").read_text(
+                    encoding="utf-8"
+                ),
                 "version=v19\n",
             )
             self.assertTrue((root / "data/adb/modules/playintegrityfix/disable").is_file())
@@ -811,7 +895,6 @@ class BootstrapTests(unittest.TestCase):
             self.assertFalse((root / "data/adb/env.ksu.img").exists())
             self.assertFalse((root / "data/adb/env.ksu.img.tmp").exists())
             self.assertTrue((legacy / "module.prop").is_file())
-
 
     def test_zygisk_next_module_source_unmount_leaves_userdata_mounted(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
@@ -891,7 +974,9 @@ class BootstrapTests(unittest.TestCase):
             mount_at = next(
                 index
                 for index, event in enumerate(events)
-                if event.get("tool") == "mount" and event.get("op") == "loop" and event.get("dst") == staging
+                if event.get("tool") == "mount"
+                and event.get("op") == "loop"
+                and event.get("dst") == staging
             )
             self.assertLess(umount_at, mount_at)
             self.assertTrue(sentinel.is_file())
@@ -920,7 +1005,9 @@ class BootstrapTests(unittest.TestCase):
             legacy.mkdir(parents=True)
             (legacy / "module.prop").write_text("id=keep_me\n", encoding="utf-8")
 
-            res = self.run_bootstrap(root, stubs, extra_env={"KSU_TEST_FAIL_MOUNT_TARGET": "service.d"})
+            res = self.run_bootstrap(
+                root, stubs, extra_env={"KSU_TEST_FAIL_MOUNT_TARGET": "service.d"}
+            )
             self.assertNotEqual(res.returncode, 0)
             self.assertIn(f"cannot bind {root}/data/adb/service.d", res.stdout)
             self.assertTrue((legacy / "module.prop").is_file())
@@ -982,13 +1069,29 @@ class BuildAndVerifyTests(unittest.TestCase):
             self.assertEqual(manager["certificate_sha256"], MANAGER_CERTIFICATE_SHA256)
 
             for field, invalid in (
-                ("package_name", ("single", "x..y", "x.1y", "x.y;true", "x." + "z" * 253, "com.topjohnwu.magisk", 1)),
+                (
+                    "package_name",
+                    (
+                        "single",
+                        "x..y",
+                        "x.1y",
+                        "x.y;true",
+                        "x." + "z" * 253,
+                        "com.topjohnwu.magisk",
+                        1,
+                    ),
+                ),
                 ("certificate_sha256", ("A" * 64, "1" * 63, None)),
             ):
                 for value in invalid:
                     with self.subTest(field=field, value=value), self.assertRaises(ValueError):
-                        ksu_image.validate_manifest({**manifest, "kernelsu": {**manager, field: value}}, ValueError)
-            for field, other in (("package_name", "org.example.other"), ("certificate_sha256", "1" * 64)):
+                        ksu_image.validate_manifest(
+                            {**manifest, "kernelsu": {**manager, field: value}}, ValueError
+                        )
+            for field, other in (
+                ("package_name", "org.example.other"),
+                ("certificate_sha256", "1" * 64),
+            ):
                 with self.subTest(field=field):
                     missing = manager.copy()
                     del missing[field]
@@ -1011,11 +1114,15 @@ class BuildAndVerifyTests(unittest.TestCase):
             del manifest["kernelsu"]["package_name"], manifest["kernelsu"]["certificate_sha256"]
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
             descriptor = fx.root / "accepted-ksu.env"
-            descriptor.write_text(ksu_image.render_accepted(manifest_path.read_bytes(), manifest), encoding="utf-8")
+            descriptor.write_text(
+                ksu_image.render_accepted(manifest_path.read_bytes(), manifest), encoding="utf-8"
+            )
             accepted = ksu_image.read_accepted(descriptor, ValueError)
             ksu_image.check_ksu_directory(out, ValueError, accepted=accepted)
             with self.assertRaisesRegex(ValueError, "manager identity"):
-                ksu_image.check_ksu_directory(out, ValueError, pin=ksu_image.read_pin(fx.pin_path, ValueError))
+                ksu_image.check_ksu_directory(
+                    out, ValueError, pin=ksu_image.read_pin(fx.pin_path, ValueError)
+                )
             accepted["LINEAGE24_ACCEPTED_KSU_SCHEMA"] = "2"
             with self.assertRaisesRegex(ValueError, "schema"):
                 ksu_image.check_ksu_directory(out, ValueError, accepted=accepted)
@@ -1032,8 +1139,12 @@ class BuildAndVerifyTests(unittest.TestCase):
                 _, ramdisk = magisk_image.boot_ramdisk(patched, "patched", ValueError)
                 entries = magisk_image.parse_newc(gzip.decompress(ramdisk), ValueError, guest=True)
                 self.assertEqual(entries["init"], fx.stock_entries["init"])
-                self.assertEqual(entries["ksu_seed/bootstrap.sh"].payload, ksu_image.BOOTSTRAP_SCRIPT)
-                with tarfile.open(fileobj=io.BytesIO(entries["ksu_seed/seed.tar"].payload), mode="r:") as tar:
+                self.assertEqual(
+                    entries["ksu_seed/bootstrap.sh"].payload, ksu_image.BOOTSTRAP_SCRIPT
+                )
+                with tarfile.open(
+                    fileobj=io.BytesIO(entries["ksu_seed/seed.tar"].payload), mode="r:"
+                ) as tar:
                     self.assertEqual(
                         sorted(tar.getnames()),
                         ["ReSuSFS.zip", "ksu_susfs", "ksud", "libadbroot.so", "meta-overlayfs.zip"],
@@ -1041,11 +1152,22 @@ class BuildAndVerifyTests(unittest.TestCase):
                     self.assertEqual(tar.extractfile("ksud").read(), fx.ksud_bytes)
 
                 self.assertEqual(
-                    run_py(builder, "verify", "--artifact", out, "--release", fx.release, "--pin", fx.pin_path).returncode,
+                    run_py(
+                        builder,
+                        "verify",
+                        "--artifact",
+                        out,
+                        "--release",
+                        fx.release,
+                        "--pin",
+                        fx.pin_path,
+                    ).returncode,
                     0,
                 )
                 self.assertEqual(
-                    run_py(verifier, "--artifact", out, "--release", fx.release, "--pin", fx.pin_path).returncode,
+                    run_py(
+                        verifier, "--artifact", out, "--release", fx.release, "--pin", fx.pin_path
+                    ).returncode,
                     0,
                 )
 
@@ -1093,7 +1215,9 @@ class BuildAndVerifyTests(unittest.TestCase):
             artifact = self.build_artifact(fx)
 
             staged = fx.root / "staged"
-            res = run_py(stager, "--release", fx.release, "--ksu-artifact", artifact, "--output", staged)
+            res = run_py(
+                stager, "--release", fx.release, "--ksu-artifact", artifact, "--output", staged
+            )
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertIn("with KernelSU root files", res.stdout)
             self.assertEqual(run_py(verifier, "--system", staged).returncode, 0)
@@ -1103,7 +1227,9 @@ class BuildAndVerifyTests(unittest.TestCase):
             descriptor = fx.root / "accepted-ksu.env"
             manifest_bytes = (artifact / "manifest.json").read_bytes()
             manifest = json.loads(manifest_bytes)
-            descriptor.write_text(ksu_image.render_accepted(manifest_bytes, manifest), encoding="utf-8")
+            descriptor.write_text(
+                ksu_image.render_accepted(manifest_bytes, manifest), encoding="utf-8"
+            )
             accepted = ksu_image.read_accepted(descriptor, ValueError)
             check_tree = archive["_check_ksu_tree"]
             self.assertEqual(check_tree(report, staged, accepted, "staged"), manifest)

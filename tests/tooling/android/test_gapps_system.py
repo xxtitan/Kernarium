@@ -32,7 +32,14 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 def configure(source_root: Path) -> None:
-    global ROOT, android_image, contract_checks, gapps_art, gapps_image, magisk_fixture, magisk_image
+    global \
+        ROOT, \
+        android_image, \
+        contract_checks, \
+        gapps_art, \
+        gapps_image, \
+        magisk_fixture, \
+        magisk_image
     ROOT = source_root.resolve()
     for path in (
         ROOT / "tests/tooling/android",
@@ -189,7 +196,9 @@ def build_synthetic_erofs(files: dict[str, bytes]) -> bytes:
     sb[12] = 12  # block_size_bits = 12 (4096)
     struct.pack_into("<H", sb, 14, nid_of["."])
     struct.pack_into("<Q", sb, 24, 1230768000)
-    struct.pack_into("<III", sb, 36, total_blocks, meta_start_blk, 1)  # blocks, meta_blkaddr, xattr_blkaddr
+    struct.pack_into(
+        "<III", sb, 36, total_blocks, meta_start_blk, 1
+    )  # blocks, meta_blkaddr, xattr_blkaddr
     struct.pack_into("<IH", sb, 80, 0x3, 1 << android_image.EROFS_ALGORITHM_ZSTD)
     block0 = bytes(1024) + bytes(sb) + bytes(block_size - 1152)
 
@@ -215,7 +224,9 @@ class GappsPreparationTests(unittest.TestCase):
     """Use the real archive preparer with a local transfer fixture."""
 
     def setUp(self) -> None:
-        self.work = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="test-gapps-prepare.")))
+        self.work = Path(
+            self.enterContext(tempfile.TemporaryDirectory(prefix="test-gapps-prepare."))
+        )
         self.tool = ROOT / "android/lineage-24/tools/gapps-system.py"
         self.cache = self.work / "cache"
         self.calls = self.work / "requests"
@@ -309,9 +320,24 @@ cp "$PAYLOAD" "$dest"
             (("--no-fetch",), "--no-fetch"),
         ):
             result = run_py(
-                self.tool, "build", "--pin", self.pin, "--release", self.work, "--output", self.work / "out",
-                "--fsck-erofs", tool, "--mkfs-erofs", tool, "--emulator", tool, "--seven-zip", tool,
-                *args, env=self.env,
+                self.tool,
+                "build",
+                "--pin",
+                self.pin,
+                "--release",
+                self.work,
+                "--output",
+                self.work / "out",
+                "--fsck-erofs",
+                tool,
+                "--mkfs-erofs",
+                tool,
+                "--emulator",
+                tool,
+                "--seven-zip",
+                tool,
+                *args,
+                env=self.env,
             )
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(reason, result.stderr)
@@ -338,7 +364,7 @@ class GappsSystemTests(unittest.TestCase):
                     self.assertEqual(args[0], "7zz")
                     image = args.index(str(scratch / "art/2.userdata.img"))
                     self.assertEqual(
-                        set(args[image + 1:]),
+                        set(args[image + 1 :]),
                         {f"dalvik-cache/arm64/{name}" for name in cache.values()},
                     )
                     for name in cache.values():
@@ -346,7 +372,9 @@ class GappsSystemTests(unittest.TestCase):
                 return subprocess.CompletedProcess(args, 0)
 
             with mock.patch.object(gapps_art.subprocess, "run", side_effect=command):
-                files = gapps_art.precompile(release, scratch, Path("launcher"), Path("7zz"), cache, ValueError)
+                files = gapps_art.precompile(
+                    release, scratch, Path("launcher"), Path("7zz"), cache, ValueError
+                )
             self.assertEqual(files, {key: name.encode() for key, name in cache.items()})
 
     def test_art_pass_never_extracts_from_an_incomplete_or_failed_boot(self) -> None:
@@ -374,15 +402,24 @@ class GappsSystemTests(unittest.TestCase):
                 run.assert_called_once()
 
     def test_runtime_check_requires_image_hits_on_a_fresh_boot(self) -> None:
-        verify = runpy.run_path(str(ROOT / "android/lineage-24/tools/verify-gapps-system.py"))["verify_first_boot"]
+        verify = runpy.run_path(str(ROOT / "android/lineage-24/tools/verify-gapps-system.py"))[
+            "verify_first_boot"
+        ]
         rows = ["ArtService: Dexopting 3 packages with reason=first-boot"]
         for name, stem in (
             ("com.android.vending", "/product/priv-app/Phonesky/oat/arm64/Phonesky"),
-            ("com.google.android.partnersetup", "/product/priv-app/GooglePartnerSetup/oat/arm64/GooglePartnerSetup"),
+            (
+                "com.google.android.partnersetup",
+                "/product/priv-app/GooglePartnerSetup/oat/arm64/GooglePartnerSetup",
+            ),
             ("com.google.android.gms", "/system/framework/oat/arm64/" + gapps_image.GMS_OAT),
         ):
-            rows.append(f"artd: GetBestInfo: odex next to the dex file ({stem}.odex) is kOatUpToDate with filter 'verify'")
-            rows.append(f"ArtService: Dexopt result: [packageName = {name}] result, status=SKIPPED, sizeBytes=0")
+            rows.append(
+                f"artd: GetBestInfo: odex next to the dex file ({stem}.odex) is kOatUpToDate with filter 'verify'"
+            )
+            rows.append(
+                f"ArtService: Dexopt result: [packageName = {name}] result, status=SKIPPED, sizeBytes=0"
+            )
         rows.append("Watchdog: Resuming HandlerChecker: main thread for reason: dexopt.")
         log = "\n".join(rows)
         manifest = {"schema_version": gapps_image.ARTIFACT_SCHEMA}
@@ -413,7 +450,9 @@ class GappsSystemTests(unittest.TestCase):
         self.assertEqual(identity["ro.product.device"], "kodiak")
         self.assertEqual(identity["ro.product.model"], "Pixel 11 Pro XL")
         self.assertTrue(identity["ro.build.fingerprint"].startswith("google/kodiak/kodiak:17/"))
-        self.assertFalse([key for key in identity if key.startswith(("ro.system.build.", "ro.boot."))])
+        self.assertFalse(
+            [key for key in identity if key.startswith(("ro.system.build.", "ro.boot."))]
+        )
 
     def test_identity_refuses_keys_outside_the_device_identity(self) -> None:
         with tempfile.TemporaryDirectory(prefix="test-gapps-identity.") as raw:
@@ -427,14 +466,24 @@ class GappsSystemTests(unittest.TestCase):
                 "ro.product.device=again",
             ):
                 with self.subTest(line=line), self.assertRaises(ValueError):
-                    gapps_image.read_identity(write_identity(tmp, MINIMAL_IDENTITY + line + "\n"), ValueError)
+                    gapps_image.read_identity(
+                        write_identity(tmp, MINIMAL_IDENTITY + line + "\n"), ValueError
+                    )
             with self.assertRaises(ValueError):
-                gapps_image.read_identity(write_identity(tmp, "ro.product.device=kodiak\n"), ValueError)
+                gapps_image.read_identity(
+                    write_identity(tmp, "ro.product.device=kodiak\n"), ValueError
+                )
 
     def test_apply_identity_overrides_in_place_and_appends_the_rest(self) -> None:
         with tempfile.TemporaryDirectory(prefix="test-gapps-identity.") as raw:
-            identity = gapps_image.read_identity(write_identity(Path(raw), MINIMAL_IDENTITY), ValueError)
-        lines = gapps_image.apply_identity(STOCK_PRODUCT_BUILD_PROP, identity, ValueError).decode().splitlines()
+            identity = gapps_image.read_identity(
+                write_identity(Path(raw), MINIMAL_IDENTITY), ValueError
+            )
+        lines = (
+            gapps_image.apply_identity(STOCK_PRODUCT_BUILD_PROP, identity, ValueError)
+            .decode()
+            .splitlines()
+        )
         self.assertEqual(lines[0], "# from generate-common-build-props")
         self.assertEqual(lines[1], "ro.product.product.brand=Andarium")
         self.assertEqual(lines[2], "ro.product.product.model=Pixel 11 Pro XL")
@@ -447,7 +496,8 @@ class GappsSystemTests(unittest.TestCase):
     def test_apply_identity_refuses_an_older_security_patch(self) -> None:
         with tempfile.TemporaryDirectory(prefix="test-gapps-identity.") as raw:
             identity = gapps_image.read_identity(
-                write_identity(Path(raw), MINIMAL_IDENTITY.replace("2026-11-05", "2026-09-05")), ValueError
+                write_identity(Path(raw), MINIMAL_IDENTITY.replace("2026-11-05", "2026-09-05")),
+                ValueError,
             )
         with self.assertRaises(ValueError):
             gapps_image.apply_identity(STOCK_PRODUCT_BUILD_PROP, identity, ValueError)
@@ -465,7 +515,9 @@ class GappsSystemTests(unittest.TestCase):
             tail_offset=4196,
             xattrs={},
         )
-        self.assertEqual(gapps_image.read_uncompressed_erofs_file(image, meta, "inline", ValueError), payload)
+        self.assertEqual(
+            gapps_image.read_uncompressed_erofs_file(image, meta, "inline", ValueError), payload
+        )
 
     @contextmanager
     def synthetic_artifact(
@@ -479,7 +531,9 @@ class GappsSystemTests(unittest.TestCase):
             repo = tmp / "repo"
             repo.mkdir()
 
-            inputs = gapps_image.GENERATOR_INPUTS_V1 if schema == 1 else gapps_image.GENERATOR_INPUTS
+            inputs = (
+                gapps_image.GENERATOR_INPUTS_V1 if schema == 1 else gapps_image.GENERATOR_INPUTS
+            )
             for rel in (
                 *inputs,
                 "android/lineage-24/support/release/input-paths.tsv",
@@ -544,12 +598,26 @@ class GappsSystemTests(unittest.TestCase):
                 "kernel": {"page_size": 4096},
                 "outer": {"input_trees": {}},
                 "inventory": [
-                    {"path": "boot/kernel-command-line.txt", "role": "kernel-command-line", "size": cmd_size},
-                    {"path": "guest/partition-layout.json", "role": "partition-layout", "size": len(stock_layout_bytes)},
-                    {"path": "guest/system.img", "role": "system-disk", "size": len(stock_disk_bytes)},
+                    {
+                        "path": "boot/kernel-command-line.txt",
+                        "role": "kernel-command-line",
+                        "size": cmd_size,
+                    },
+                    {
+                        "path": "guest/partition-layout.json",
+                        "role": "partition-layout",
+                        "size": len(stock_layout_bytes),
+                    },
+                    {
+                        "path": "guest/system.img",
+                        "role": "system-disk",
+                        "size": len(stock_disk_bytes),
+                    },
                 ],
             }
-            rel_manifest_bytes = (json.dumps(rel_manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
+            rel_manifest_bytes = (json.dumps(rel_manifest, indent=2, sort_keys=True) + "\n").encode(
+                "utf-8"
+            )
             (release_dir / "release-manifest.json").write_bytes(rel_manifest_bytes)
 
             # Build the companion disk, binding even deliberately malformed files to their digests.
@@ -557,7 +625,9 @@ class GappsSystemTests(unittest.TestCase):
             shutil.copytree(stock_images_dir, gapps_images_dir)
             injected_record: dict[str, dict[str, dict[str, object]]] = {}
             identity = gapps_image.read_identity(repo / gapps_image.IDENTITY_SOURCE, ValueError)
-            identity_build_prop = gapps_image.apply_identity(STOCK_PRODUCT_BUILD_PROP, identity, ValueError)
+            identity_build_prop = gapps_image.apply_identity(
+                STOCK_PRODUCT_BUILD_PROP, identity, ValueError
+            )
             for pname, req_files in gapps_image.CORE_PARTITION_FILES.items():
                 files_map = {"etc/placeholder": f"stock-{pname}".encode()}
                 if pname == gapps_image.IDENTITY_PARTITION:
@@ -569,7 +639,8 @@ class GappsSystemTests(unittest.TestCase):
                         if rel.endswith(".odex"):
                             injected[rel] = (
                                 b"\x7fELF\x02\x01".ljust(18, b"\0") + b"\xb7\0"
-                                b"compiler-filter\0verify\0compilation-reason\0first-boot\0" + name.encode()
+                                b"compiler-filter\0verify\0compilation-reason\0first-boot\0"
+                                + name.encode()
                             )
                         else:
                             injected[rel] = b"vdex" + rel.encode()
@@ -577,7 +648,10 @@ class GappsSystemTests(unittest.TestCase):
                 if pname == "product" and product_changes:
                     files_map.update(product_changes)
                 injected_record[pname] = {
-                    rel: {"sha256": hashlib.sha256(files_map[rel]).hexdigest(), "size": len(files_map[rel])}
+                    rel: {
+                        "sha256": hashlib.sha256(files_map[rel]).hexdigest(),
+                        "size": len(files_map[rel]),
+                    }
                     for rel in injected
                 }
                 (gapps_images_dir / f"{pname}.img").write_bytes(build_synthetic_erofs(files_map))
@@ -598,7 +672,9 @@ class GappsSystemTests(unittest.TestCase):
 
             gapps_layout_bytes = (artifact_dir / "partition-layout.json").read_bytes()
             gapps_layout = json.loads(gapps_layout_bytes.decode("utf-8"))
-            stock_parts = {p["name"]: p["sha256"] for p in stock_layout["system_disk"]["partitions"]}
+            stock_parts = {
+                p["name"]: p["sha256"] for p in stock_layout["system_disk"]["partitions"]
+            }
             gapps_parts = {p["name"]: p for p in gapps_layout["system_disk"]["partitions"]}
             pin = gapps_image.read_pin(repo / "android/lineage-24/metadata/gapps.env", ValueError)
 
@@ -649,14 +725,17 @@ class GappsSystemTests(unittest.TestCase):
                     },
                 },
                 "generator": {
-                    rel: hashlib.sha256((repo / rel).read_bytes()).hexdigest()
-                    for rel in inputs
+                    rel: hashlib.sha256((repo / rel).read_bytes()).hexdigest() for rel in inputs
                 },
             }
-            gapps_manifest_bytes = (json.dumps(gapps_manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
+            gapps_manifest_bytes = (
+                json.dumps(gapps_manifest, indent=2, sort_keys=True) + "\n"
+            ).encode("utf-8")
             (artifact_dir / "manifest.json").write_bytes(gapps_manifest_bytes)
 
-            accepted_gapps_text = gapps_image.render_accepted(gapps_manifest_bytes, gapps_manifest, archives="yes")
+            accepted_gapps_text = gapps_image.render_accepted(
+                gapps_manifest_bytes, gapps_manifest, archives="yes"
+            )
             accepted_gapps_path = repo / gapps_image.ACCEPTED_DESCRIPTOR
             accepted_gapps_path.write_text(accepted_gapps_text, encoding="utf-8")
             yield repo, release_dir, artifact_dir
@@ -664,13 +743,18 @@ class GappsSystemTests(unittest.TestCase):
     def test_schema_one_accepts_only_core_files_and_original_generator_inputs(self) -> None:
         with self.synthetic_artifact(schema=1) as (repo, release_dir, artifact_dir):
             accepted = gapps_image.read_accepted(repo / gapps_image.ACCEPTED_DESCRIPTOR, ValueError)
-            manifest = gapps_image.verify_against_release(artifact_dir, release_dir, ValueError, accepted=accepted)
+            manifest = gapps_image.verify_against_release(
+                artifact_dir, release_dir, ValueError, accepted=accepted
+            )
             self.assertEqual(accepted["LINEAGE24_ACCEPTED_GAPPS_SCHEMA"], "1")
             self.assertEqual(set(manifest["generator"]), set(gapps_image.GENERATOR_INPUTS_V1))
             current_inputs = {key: "a" * 64 for key in gapps_image.GENERATOR_INPUTS}
             with self.assertRaisesRegex(ValueError, "generator"):
                 gapps_image.validate_manifest({**manifest, "generator": current_inputs}, ValueError)
-            manifest["injected_files"]["product"][gapps_image.ART_INIT_PATH] = {"sha256": "a" * 64, "size": 1}
+            manifest["injected_files"]["product"][gapps_image.ART_INIT_PATH] = {
+                "sha256": "a" * 64,
+                "size": 1,
+            }
             with self.assertRaisesRegex(ValueError, r"injected_files\.product"):
                 gapps_image.validate_manifest(manifest, ValueError)
 
@@ -678,14 +762,19 @@ class GappsSystemTests(unittest.TestCase):
         with self.synthetic_artifact() as (_, _, artifact_dir):
             raw = (artifact_dir / "manifest.json").read_bytes()
             for stem in gapps_image.ART_CACHE.values():
-                with self.subTest(missing=stem), self.assertRaisesRegex(ValueError, r"injected_files\.product"):
+                with (
+                    self.subTest(missing=stem),
+                    self.assertRaisesRegex(ValueError, r"injected_files\.product"),
+                ):
                     manifest = json.loads(raw)
                     for suffix in (".odex", ".vdex"):
                         del manifest["injected_files"]["product"][stem + suffix]
                     gapps_image.validate_manifest(manifest, ValueError)
 
             manifest = json.loads(raw)
-            old_inputs = {key: manifest["generator"][key] for key in gapps_image.GENERATOR_INPUTS_V1}
+            old_inputs = {
+                key: manifest["generator"][key] for key in gapps_image.GENERATOR_INPUTS_V1
+            }
             with self.assertRaisesRegex(ValueError, "generator"):
                 gapps_image.validate_manifest({**manifest, "generator": old_inputs}, ValueError)
             manifest["injected_files"]["product"][gapps_image.ART_FILES[0]]["sha256"] = "0" * 64
@@ -695,7 +784,11 @@ class GappsSystemTests(unittest.TestCase):
 
     def test_art_image_rejects_invalid_payloads_and_undeclared_overlay_files(self) -> None:
         for path, payload, error in (
-            (gapps_image.ART_INIT_PATH, gapps_image.ART_INIT.replace(b" ro ", b" rw "), "ART init rule"),
+            (
+                gapps_image.ART_INIT_PATH,
+                gapps_image.ART_INIT.replace(b" ro ", b" rw "),
+                "ART init rule",
+            ),
             (gapps_image.ART_FILES[0], b"invalid", "invalid GApps ART file"),
             (gapps_image.ART_COMPILE_PATH, b"on boot", "temporary compilation rule"),
             ("etc/gapps-oat/arm64/services.odex", b"\x7fELFextra", "ART overlay contents"),
@@ -726,8 +819,13 @@ class GappsSystemTests(unittest.TestCase):
                 record.write_text(json.dumps(gapps))
                 return run_py(
                     ROOT / "Andarium/scripts/stage-system-image.py",
-                    "--release", release, "--unsigned-proof", "--gapps-artifact", artifact,
-                    "--output", staged,
+                    "--release",
+                    release,
+                    "--unsigned-proof",
+                    "--gapps-artifact",
+                    artifact,
+                    "--output",
+                    staged,
                 )
 
             good = stage(gapps["stock_system_disk_sha256"])
@@ -749,16 +847,18 @@ class GappsSystemTests(unittest.TestCase):
             accepted_gapps_path = repo / gapps_image.ACCEPTED_DESCRIPTOR
             accepted_rel_path = repo / "android/lineage-24/metadata/accepted-release.env"
             accepted_rel_path.write_text(
-                "\n".join([
-                    "# SPDX-License-Identifier: GPL-2.0-or-later",
-                    "LINEAGE24_ACCEPTED_SCHEMA=8",
-                    f"LINEAGE24_ACCEPTED_RELEASE_ID='{RELEASE_ID}'",
-                    f"LINEAGE24_ACCEPTED_DIRECTORY_NAME='{DIRECTORY}'",
-                    f"LINEAGE24_ACCEPTED_PRODUCT_FAMILY='{FAMILY}'",
-                    "LINEAGE24_ACCEPTED_ANDROID_MAJOR=17",
-                    "LINEAGE24_ACCEPTED_ROOT_RECORD_SHA256='none'",
-                    "",
-                ]),
+                "\n".join(
+                    [
+                        "# SPDX-License-Identifier: GPL-2.0-or-later",
+                        "LINEAGE24_ACCEPTED_SCHEMA=8",
+                        f"LINEAGE24_ACCEPTED_RELEASE_ID='{RELEASE_ID}'",
+                        f"LINEAGE24_ACCEPTED_DIRECTORY_NAME='{DIRECTORY}'",
+                        f"LINEAGE24_ACCEPTED_PRODUCT_FAMILY='{FAMILY}'",
+                        "LINEAGE24_ACCEPTED_ANDROID_MAJOR=17",
+                        "LINEAGE24_ACCEPTED_ROOT_RECORD_SHA256='none'",
+                        "",
+                    ]
+                ),
                 encoding="utf-8",
             )
             # Minimal input-paths.tsv so check-embedded-artifacts --android-release runs cleanly in synthetic repo
@@ -769,14 +869,30 @@ class GappsSystemTests(unittest.TestCase):
             subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
             subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True)
             lineage_blob = subprocess.run(
-                ["git", "-C", str(repo), "rev-parse", "HEAD:android/lineage-24/metadata/lineage.env"],
-                check=True, capture_output=True, text=True,
+                [
+                    "git",
+                    "-C",
+                    str(repo),
+                    "rev-parse",
+                    "HEAD:android/lineage-24/metadata/lineage.env",
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
             ).stdout.strip()
-            rel_manifest["outer"]["input_trees"] = {"android/lineage-24/metadata/lineage.env": lineage_blob}
-            rel_manifest_bytes = (json.dumps(rel_manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
+            rel_manifest["outer"]["input_trees"] = {
+                "android/lineage-24/metadata/lineage.env": lineage_blob
+            }
+            rel_manifest_bytes = (json.dumps(rel_manifest, indent=2, sort_keys=True) + "\n").encode(
+                "utf-8"
+            )
             (release_dir / "release-manifest.json").write_bytes(rel_manifest_bytes)
-            gapps_manifest["release_manifest_sha256"] = hashlib.sha256(rel_manifest_bytes).hexdigest()
-            gapps_manifest_bytes = (json.dumps(gapps_manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
+            gapps_manifest["release_manifest_sha256"] = hashlib.sha256(
+                rel_manifest_bytes
+            ).hexdigest()
+            gapps_manifest_bytes = (
+                json.dumps(gapps_manifest, indent=2, sort_keys=True) + "\n"
+            ).encode("utf-8")
             (artifact_dir / "manifest.json").write_bytes(gapps_manifest_bytes)
             accepted_gapps_path.write_text(
                 gapps_image.render_accepted(gapps_manifest_bytes, gapps_manifest, archives="yes"),
@@ -793,30 +909,46 @@ class GappsSystemTests(unittest.TestCase):
             # 1. Verify standalone artifact
             ver = run_py(
                 ROOT / "android/lineage-24/tools/verify-gapps-system.py",
-                "--artifact", artifact_dir,
-                "--release", release_dir,
-                "--pin", repo / "android/lineage-24/metadata/gapps.env",
-                "--accepted", accepted_gapps_path,
+                "--artifact",
+                artifact_dir,
+                "--release",
+                release_dir,
+                "--pin",
+                repo / "android/lineage-24/metadata/gapps.env",
+                "--accepted",
+                accepted_gapps_path,
             )
             self.assertEqual(ver.returncode, 0, ver.stderr)
-            for field, value in (("fingerprint", "google/other/other:17/X/1:user/release-keys"), ("device", "other")):
+            for field, value in (
+                ("fingerprint", "google/other/other:17/X/1:user/release-keys"),
+                ("device", "other"),
+            ):
                 tampered = json.loads(gapps_manifest_bytes)
                 tampered["identity"][field] = value
                 with self.subTest(field=field), self.assertRaises(ValueError):
                     gapps_image._verify_disk_and_erofs(
-                        tampered, artifact_dir / "system.img", artifact_dir / "partition-layout.json", ValueError
+                        tampered,
+                        artifact_dir / "system.img",
+                        artifact_dir / "partition-layout.json",
+                        ValueError,
                     )
 
             # 2. Stage via stage-system-image.py
             staged_dir = repo / ".build/andarium-system"
             stg = run_py(
                 ROOT / "Andarium/scripts/stage-system-image.py",
-                "--acceptance", accepted_rel_path,
-                "--releases", repo / ".build/android/releases",
-                "--gapps-acceptance", accepted_gapps_path,
-                "--gapps-root", repo / ".build/android/gapps",
-                "--ksu-acceptance", repo / "android/lineage-24/metadata/nonexistent-ksu.env",
-                "--output", staged_dir,
+                "--acceptance",
+                accepted_rel_path,
+                "--releases",
+                repo / ".build/android/releases",
+                "--gapps-acceptance",
+                accepted_gapps_path,
+                "--gapps-root",
+                repo / ".build/android/gapps",
+                "--ksu-acceptance",
+                repo / "android/lineage-24/metadata/nonexistent-ksu.env",
+                "--output",
+                staged_dir,
             )
             self.assertEqual(stg.returncode, 0, stg.stderr)
             self.assertTrue((staged_dir / "gapps/manifest.json").is_file())
@@ -829,7 +961,9 @@ class GappsSystemTests(unittest.TestCase):
             (artifact_dir / "manifest.json").write_bytes(gapps_manifest_bytes + b"\n")
             with self.assertRaisesRegex(staging["StageError"], "manifest digest differs"):
                 staging["stage"](release_dir, staged_dir, gapps_source=source)
-            self.assertEqual((staged_dir / "gapps/manifest.json").read_bytes(), gapps_manifest_bytes)
+            self.assertEqual(
+                (staged_dir / "gapps/manifest.json").read_bytes(), gapps_manifest_bytes
+            )
             (artifact_dir / "manifest.json").write_bytes(gapps_manifest_bytes)
 
             # 3. Check embedded artifacts (--android-release --gapps) with simulated .app
@@ -837,9 +971,12 @@ class GappsSystemTests(unittest.TestCase):
             shutil.copytree(staged_dir, fake_app / "andarium-system")
             chk = run_py(
                 ROOT / "scripts/check-embedded-artifacts.py",
-                "--repository", repo,
-                "--staged", staged_dir,
-                "--app", fake_app,
+                "--repository",
+                repo,
+                "--staged",
+                staged_dir,
+                "--app",
+                fake_app,
                 "--android-release",
                 "--gapps",
             )

@@ -22,10 +22,14 @@ def verify_first_boot(manifest: dict, log: str) -> None:
     """A skipped package alone could be using a previous boot's data cache."""
     if manifest["schema_version"] != gapps_image.ARTIFACT_SCHEMA:
         raise error("the image does not carry the GApps ART artifacts")
-    boots = re.split(r"ArtService: Dexopting \d+ packages with reason=first-boot\b", log, maxsplit=2)
+    boots = re.split(
+        r"ArtService: Dexopting \d+ packages with reason=first-boot\b", log, maxsplit=2
+    )
     if len(boots) != 2:
         raise error("expected exactly one first-boot dexopt log")
-    window, end, _ = boots[1].partition("Watchdog: Resuming HandlerChecker: main thread for reason: dexopt.")
+    window, end, _ = boots[1].partition(
+        "Watchdog: Resuming HandlerChecker: main thread for reason: dexopt."
+    )
     if not end:
         raise error("missing or incomplete first-boot dexopt log")
     skipped = set()
@@ -55,8 +59,14 @@ def main() -> None:
         help="a staged or packaged system directory containing gapps/manifest.json, guest/system.img and release-manifest.json",
     )
     parser.add_argument("--artifact", type=Path, help="a standalone gapps/ artifact directory")
-    parser.add_argument("--first-boot-log", type=Path, help="check fresh-data logcat main and system buffers")
-    parser.add_argument("--release", type=Path, help="the stock release directory --artifact or --system was built from")
+    parser.add_argument(
+        "--first-boot-log", type=Path, help="check fresh-data logcat main and system buffers"
+    )
+    parser.add_argument(
+        "--release",
+        type=Path,
+        help="the stock release directory --artifact or --system was built from",
+    )
     parser.add_argument(
         "--pin",
         nargs="?",
@@ -74,7 +84,9 @@ def main() -> None:
     args = parser.parse_args()
 
     pin = gapps_image.read_pin(args.pin, error) if args.pin is not None else None
-    accepted = gapps_image.read_accepted(args.accepted, error) if args.accepted is not None else None
+    accepted = (
+        gapps_image.read_accepted(args.accepted, error) if args.accepted is not None else None
+    )
 
     if args.system is not None:
         if args.artifact is not None:
@@ -100,7 +112,9 @@ def main() -> None:
         raise error("supply either --system or --artifact")
 
     if args.first_boot_log is not None:
-        verify_first_boot(manifest, args.first_boot_log.read_text(encoding="utf-8", errors="replace"))
+        verify_first_boot(
+            manifest, args.first_boot_log.read_text(encoding="utf-8", errors="replace")
+        )
     gapps = manifest["gapps"]
     print(f"verified {subject}: {gapps['name']} {gapps['version']} ({gapps['profile']})")
 

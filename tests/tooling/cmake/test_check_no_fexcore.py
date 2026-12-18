@@ -5,8 +5,6 @@ accepts it in the iOS device x86_64 runtime alone."""
 
 from __future__ import annotations
 
-__import__("sys").dont_write_bytecode = True
-
 import argparse
 import hashlib
 import json
@@ -18,6 +16,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.dont_write_bytecode = True
 
 TIMEOUT_SECONDS = 120
 CLEAN = "int kernarium_fixture(int value) { return value + 1; }\n"

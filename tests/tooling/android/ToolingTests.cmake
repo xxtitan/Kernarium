@@ -167,7 +167,8 @@ uml_add_tooling_test(
         ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_ksu_root.py
         --source-root ${PROJECT_SOURCE_DIR}
     LABELS android;audit
-    TIMEOUT 120)
+    TIMEOUT 120
+)
 
 uml_add_tooling_test(
     NAME android17-macos-launcher-options

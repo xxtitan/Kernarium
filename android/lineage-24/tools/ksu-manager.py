@@ -4,8 +4,6 @@
 
 from __future__ import annotations
 
-__import__("sys").dont_write_bytecode = True
-
 import argparse
 import hashlib
 import os
@@ -16,11 +14,14 @@ import shutil
 import string
 import struct
 import subprocess
+import sys
 import tempfile
 import zipfile
 from pathlib import Path
 
-import ksu_image
+sys.dont_write_bytecode = True
+
+import ksu_image  # noqa: E402
 
 UPSTREAM_SHA256 = "6ec8cf9be90b88328e9298702b43be42c1d12f8843c34dddf8de6bee38115790"
 UPSTREAM_PACKAGE = "me.weishu.kernelsu"
@@ -35,8 +36,16 @@ def require(condition: bool, message: str) -> None:
 
 def keytool(identity: Path, operation: str, *options: str) -> bytes:
     command = [
-        "keytool", operation, "-alias", "helium", "-storetype", "PKCS12",
-        "-keystore", str(identity / "manager.p12"), "-storepass:file", str(identity / "password"),
+        "keytool",
+        operation,
+        "-alias",
+        "helium",
+        "-storetype",
+        "PKCS12",
+        "-keystore",
+        str(identity / "manager.p12"),
+        "-storepass:file",
+        str(identity / "password"),
         *options,
     ]
     return subprocess.run(command, stdout=subprocess.PIPE, check=True, timeout=60).stdout
@@ -48,8 +57,16 @@ def initialize(identity: Path) -> None:
     package = "app.hlm." + "".join(secrets.choice(string.ascii_lowercase) for _ in range(10))
     (identity / "password").write_text(secrets.token_hex(32) + "\n", encoding="ascii")
     keytool(
-        identity, "-genkeypair", "-dname", "CN=Helium KernelSU", "-keyalg", "RSA",
-        "-keysize", "2048", "-validity", "10950",
+        identity,
+        "-genkeypair",
+        "-dname",
+        "CN=Helium KernelSU",
+        "-keyalg",
+        "RSA",
+        "-keysize",
+        "2048",
+        "-validity",
+        "10950",
     )
     (identity / "package-name").write_text(package + "\n", encoding="ascii")
     cert = keytool(identity, "-exportcert")
@@ -62,7 +79,9 @@ def check_identity(identity: Path, pin: ksu_image.Pin) -> None:
     require(identity.stat().st_mode & 0o077 == 0, "the identity directory must be private")
     package = (identity / "package-name").read_text(encoding="ascii").strip()
     require(package == pin.kernelsu_package_name, "unexpected signing identity package")
-    require(len(package) == len(UPSTREAM_PACKAGE), "the application ID must fit the compiled resources")
+    require(
+        len(package) == len(UPSTREAM_PACKAGE), "the application ID must fit the compiled resources"
+    )
     cert = keytool(identity, "-exportcert")
     require(
         len(cert) == pin.kernelsu_certificate_size
@@ -74,7 +93,10 @@ def check_identity(identity: Path, pin: ksu_image.Pin) -> None:
 def verify_apk(signer: Path, apk: Path, package: str, digest: str, pin: ksu_image.Pin) -> None:
     result = subprocess.run(
         ["java", "-jar", signer, "verify", "--print-certs", "--verbose", apk],
-        stdout=subprocess.PIPE, check=True, text=True, timeout=90,
+        stdout=subprocess.PIPE,
+        check=True,
+        text=True,
+        timeout=90,
     ).stdout.splitlines()
     require(
         "Number of signers: 1" in result
@@ -82,11 +104,14 @@ def verify_apk(signer: Path, apk: Path, package: str, digest: str, pin: ksu_imag
         and f"Signer #1 certificate SHA-256 digest: {digest}" in result,
         "unexpected APK signer or signature scheme",
     )
-    attributes = runpy.run_path(str(Path(__file__).with_name("verify-target-files.py")))["manifest_element_attributes"]
+    attributes = runpy.run_path(str(Path(__file__).with_name("verify-target-files.py")))[
+        "manifest_element_attributes"
+    ]
     with zipfile.ZipFile(apk) as archive:
         manifest = attributes(archive.read("AndroidManifest.xml"), "manifest")
     require(
-        manifest is not None and manifest.get("package") == package
+        manifest is not None
+        and manifest.get("package") == package
         and manifest.get("versionCode") == pin.kernelsu_version_code
         and manifest.get("versionName") == pin.kernelsu_version,
         "unexpected APK package or version",
@@ -127,8 +152,8 @@ def configure_manager(tree: Path, package: str) -> None:
     # checks intact. Both call sites in the pinned DEX share a true constant.
     preference = re.compile(
         r'(const-string (v\d+), "check_update"\s+(?:(?:\.line \d+|const/4 v\d+, 0x1)\s+)*)'
-        r'(invoke-interface \{v\d+, \2, (v\d+)\}, Landroid/content/SharedPreferences;'
-        r'->getBoolean\(Ljava/lang/String;Z\)Z\s+(?:\.line \d+\s+)*move-result v\d+\b)'
+        r"(invoke-interface \{v\d+, \2, (v\d+)\}, Landroid/content/SharedPreferences;"
+        r"->getBoolean\(Ljava/lang/String;Z\)Z\s+(?:\.line \d+\s+)*move-result v\d+\b)"
     )
     defaults = 0
     for source in (tree / "smali").rglob("*.smali"):
@@ -138,7 +163,9 @@ def configure_manager(tree: Path, package: str) -> None:
             counts[old] += text.count(old)
             updated = updated.replace(old, new)
         if '"check_update"' in updated:
-            updated, changes = preference.subn(r"\1const/4 \4, 0x0\n    \3\n    const/4 \4, 0x1", updated)
+            updated, changes = preference.subn(
+                r"\1const/4 \4, 0x0\n    \3\n    const/4 \4, 0x1", updated
+            )
             defaults += changes
         if updated != text:
             source.write_text(updated, encoding="utf-8")
@@ -181,7 +208,10 @@ def build(args: argparse.Namespace) -> None:
         root = Path(work)
         upstream = root / "upstream.apk"
         shutil.copyfile(args.upstream, upstream)
-        require(hashlib.sha256(upstream.read_bytes()).hexdigest() == UPSTREAM_SHA256, "unreviewed upstream APK")
+        require(
+            hashlib.sha256(upstream.read_bytes()).hexdigest() == UPSTREAM_SHA256,
+            "unreviewed upstream APK",
+        )
         verify_apk(args.apksigner, upstream, UPSTREAM_PACKAGE, UPSTREAM_CERTIFICATE, pin)
         tree = root / "manager"
         tool = ["java", "-jar", args.apktool]
@@ -194,13 +224,36 @@ def build(args: argparse.Namespace) -> None:
             assemble(upstream, archive.read("classes.dex"), pin.kernelsu_package_name, unsigned)
         signed = root / "manager.apk"
         # The built-in driver requires a single APK v2 signing block.
-        subprocess.run([
-            "java", "-jar", args.apksigner, "sign", "--ks", args.identity / "manager.p12",
-            "--ks-key-alias", "helium", "--ks-pass", f"file:{args.identity / 'password'}",
-            "--v1-signing-enabled", "false", "--v2-signing-enabled", "true",
-            "--v3-signing-enabled", "false", "--v4-signing-enabled", "false", "--out", signed, unsigned,
-        ], check=True, timeout=90)
-        verify_apk(args.apksigner, signed, pin.kernelsu_package_name, pin.kernelsu_certificate_sha256, pin)
+        subprocess.run(
+            [
+                "java",
+                "-jar",
+                args.apksigner,
+                "sign",
+                "--ks",
+                args.identity / "manager.p12",
+                "--ks-key-alias",
+                "helium",
+                "--ks-pass",
+                f"file:{args.identity / 'password'}",
+                "--v1-signing-enabled",
+                "false",
+                "--v2-signing-enabled",
+                "true",
+                "--v3-signing-enabled",
+                "false",
+                "--v4-signing-enabled",
+                "false",
+                "--out",
+                signed,
+                unsigned,
+            ],
+            check=True,
+            timeout=90,
+        )
+        verify_apk(
+            args.apksigner, signed, pin.kernelsu_package_name, pin.kernelsu_certificate_sha256, pin
+        )
         data = signed.read_bytes()
         with args.output.open("xb") as output:
             output.write(data)
@@ -212,16 +265,27 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     init = commands.add_parser("init", help="create a new distribution identity once")
-    production = commands.add_parser("build", help="sign the pinned upstream manager for this distribution")
+    production = commands.add_parser(
+        "build", help="sign the pinned upstream manager for this distribution"
+    )
     for command in (init, production):
-        command.add_argument("--identity", type=Path, required=True, help="private directory outside the checkout")
-    production.add_argument("--upstream", type=Path, required=True, help="original KernelSU release APK")
+        command.add_argument(
+            "--identity", type=Path, required=True, help="private directory outside the checkout"
+        )
+    production.add_argument(
+        "--upstream", type=Path, required=True, help="original KernelSU release APK"
+    )
     production.add_argument("--apktool", type=Path, required=True, help="Apktool 3.0.3 JAR")
     production.add_argument("--apksigner", type=Path, required=True, help="Android apksigner JAR")
-    production.add_argument("--output", type=Path, required=True, help="new path for the signed APK")
+    production.add_argument(
+        "--output", type=Path, required=True, help="new path for the signed APK"
+    )
     args = parser.parse_args()
     identity = args.identity.resolve()
-    require(not identity.is_relative_to(ksu_image.REPO_ROOT), "keep the signing identity outside the repository")
+    require(
+        not identity.is_relative_to(ksu_image.REPO_ROOT),
+        "keep the signing identity outside the repository",
+    )
     if args.command == "init":
         os.umask(0o077)
         initialize(identity)

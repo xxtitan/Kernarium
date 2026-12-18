@@ -1344,7 +1344,9 @@ def check_gapps(repo, report, staged_root, app):
             return
 
     staged_gapps = staged_root / gapps_image.GAPPS_DIRECTORY
-    packaged_gapps = (app / PACKAGED_SYSTEM / gapps_image.GAPPS_DIRECTORY) if app is not None else None
+    packaged_gapps = (
+        (app / PACKAGED_SYSTEM / gapps_image.GAPPS_DIRECTORY) if app is not None else None
+    )
     has_staged = os.path.lexists(staged_gapps)
     has_packaged = packaged_gapps is not None and os.path.lexists(packaged_gapps)
 
@@ -1933,11 +1935,13 @@ def main(argv=None):
         if options.acknowledgements:
             covered.append(ACKNOWLEDGEMENTS)
     if options.ksu:
-        covered += [ksu_image.ACCEPTED_DESCRIPTOR, ANDROID_DESCRIPTOR,
-                    *ksu_image.GENERATOR_INPUTS]
+        covered += [ksu_image.ACCEPTED_DESCRIPTOR, ANDROID_DESCRIPTOR, *ksu_image.GENERATOR_INPUTS]
     if options.gapps:
-        covered += [gapps_image.ACCEPTED_DESCRIPTOR, ANDROID_DESCRIPTOR,
-                    *gapps_image.GENERATOR_INPUTS]
+        covered += [
+            gapps_image.ACCEPTED_DESCRIPTOR,
+            ANDROID_DESCRIPTOR,
+            *gapps_image.GENERATOR_INPUTS,
+        ]
     for name in options.kernel:
         kernel = KERNELS[name]
         covered += [

@@ -4,13 +4,14 @@
 
 from __future__ import annotations
 
-__import__("sys").dont_write_bytecode = True
-
 import argparse
+import sys
 from pathlib import Path
 
-import ksu_image
-import magisk_image
+sys.dont_write_bytecode = True
+
+import ksu_image  # noqa: E402
+import magisk_image  # noqa: E402
 
 
 def error(message: str) -> SystemExit:
@@ -31,9 +32,13 @@ def main() -> None:
         help="a staged or packaged system directory containing ksu/, guest/system.img and release-manifest.json",
     )
     parser.add_argument("--artifact", type=Path, help="a standalone ksu/ artifact directory")
-    parser.add_argument("--release", type=Path, help="the release directory --artifact was built from")
+    parser.add_argument(
+        "--release", type=Path, help="the release directory --artifact was built from"
+    )
     parser.add_argument("--image", type=Path, help="the synthesized init_boot-ksu.img")
-    parser.add_argument("--ksu-inputs", type=Path, help="directory containing the four pinned inputs")
+    parser.add_argument(
+        "--ksu-inputs", type=Path, help="directory containing the four pinned inputs"
+    )
     parser.add_argument("--stock-image", type=Path, help="the stock init_boot image")
     parser.add_argument("--disk", type=Path, help="the system disk holding the stock init_boot")
     parser.add_argument("--layout", type=Path, help="the release's partition layout")
@@ -50,11 +55,21 @@ def main() -> None:
     if args.system is not None:
         if any(
             value is not None
-            for value in (args.artifact, args.release, args.image, args.ksu_inputs, args.stock_image, args.disk, args.layout)
+            for value in (
+                args.artifact,
+                args.release,
+                args.image,
+                args.ksu_inputs,
+                args.stock_image,
+                args.disk,
+                args.layout,
+            )
         ):
             raise error("--system cannot be combined with other file or directory arguments")
         system = args.system.resolve()
-        manifest = ksu_image.verify_against_release(system / ksu_image.KSU_DIRECTORY, system, error, pin=pin)
+        manifest = ksu_image.verify_against_release(
+            system / ksu_image.KSU_DIRECTORY, system, error, pin=pin
+        )
         print(
             f"verified KernelSU files of {system.name}: "
             f"{manifest['kernelsu']['name']} {manifest['kernelsu']['version_name']}"
@@ -80,12 +95,16 @@ def main() -> None:
     effective_pin = pin or ksu_image.read_pin(ksu_image.PIN_PATH, error)
     payloads = ksu_image.read_pinned_inputs(args.ksu_inputs, effective_pin, error)
     if args.stock_image is not None:
-        stock = magisk_image.read_file(args.stock_image, magisk_image.MAX_BOOT_IMAGE, "the stock image", error)
+        stock = magisk_image.read_file(
+            args.stock_image, magisk_image.MAX_BOOT_IMAGE, "the stock image", error
+        )
     else:
         if args.layout is None:
             raise error("--disk requires --layout")
         layout = magisk_image.read_layout(args.layout, error)
-        stock = magisk_image.read_partition(regular_file(args.disk, "system disk"), layout, "init_boot", error)
+        stock = magisk_image.read_partition(
+            regular_file(args.disk, "system disk"), layout, "init_boot", error
+        )
     patched = magisk_image.read_file(args.image, len(stock), "the KernelSU image", error)
     ksu_image.verify_patched(patched, stock, payloads, error)
     print(f"verified KernelSU init_boot: {args.image}")
