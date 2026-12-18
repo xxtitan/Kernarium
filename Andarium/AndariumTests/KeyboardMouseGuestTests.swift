@@ -23,8 +23,7 @@ import UIKit
 /// The session under test is the test's, built over the runtime's real entry
 /// points with iOS's hardware replaced by `Presence`, so that the plug and the
 /// unplug do not depend on a keyboard being attached to the Simulator. The
-/// application's own session never plugs anything in these runs: nothing uses
-/// hardware it can see.
+/// application's own session can already see a Simulator keyboard at boot.
 @MainActor
 struct KeyboardMouseGuestTests {
     private static var enabled: Bool {
@@ -57,6 +56,8 @@ struct KeyboardMouseGuestTests {
         static let key: UInt16 = 0x01
         static let relative: UInt16 = 0x02
         static let absolute: UInt16 = 0x03
+        static let led: UInt16 = 0x11
+        static let capsLock: UInt16 = 0x01
         static let relativeWheel: UInt16 = 0x08
         static let leftButton: UInt16 = 0x110
         static let multitouchPositionX: UInt16 = 0x35
@@ -74,6 +75,10 @@ struct KeyboardMouseGuestTests {
                 code: record.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 18, as: UInt16.self) },
                 value: record.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 20, as: Int32.self) })
         }
+    }
+
+    private func values(_ records: [Record], type: UInt16, code: UInt16) -> [Int32] {
+        records.compactMap { $0.type == type && $0.code == code ? $0.value : nil }
     }
 
     private static let sideKeys = "Kernarium Keyboard"
@@ -149,38 +154,30 @@ struct KeyboardMouseGuestTests {
     private func reading(
         _ operations: AdbGuestOperations, node: String, during body: () async throws -> Void
     ) async throws -> [Record] {
-        let file = "/data/local/tmp/andarium-keyboard-mouse.evdev"
+        // A key and a button held together have two readers running at once.
+        let file = "/data/local/tmp/andarium-keyboard-mouse-\(UUID().uuidString).evdev"
         let started = try await operations.shell(
-            "rm -f \(file); nohup timeout 120 cat \(node) > \(file) 2>/dev/null </dev/null & echo $!",
+            "nohup timeout 120 cat \(node) > \(file) 2>/dev/null </dev/null & echo $!",
             limit: .seconds(15)).text.trimmingCharacters(in: .whitespacesAndNewlines)
         let reader = try #require(Int(started), "no reader process: \(started)")
-        try await Task.sleep(for: .seconds(1))
-        try await body()
-        try await Task.sleep(for: .seconds(1))
-        let data = try await operations.shell(
-            "kill \(reader); cat \(file); rm -f \(file)", limit: .seconds(15)).stdout
-        return Self.decode(data)
-    }
-
-    /// The lit state of the keyboard's Caps Lock light as the guest's kernel
-    /// has it (the input device's LED class device).
-    private func capsLockLight(_ operations: AdbGuestOperations) async throws -> Bool? {
-        let text = try await operations.shell(
-            """
-            for d in /sys/class/input/input*; do
-              if grep -q '\(Self.keyboard)' "$d/name" 2>/dev/null; then
-                cat "/sys/class/leds/$(basename "$d")::capslock/brightness" 2>/dev/null
-              fi
-            done
-            """,
-            limit: .seconds(15)).text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty ? nil : text != "0"
+        do {
+            try await Task.sleep(for: .seconds(1))
+            try await body()
+            try await Task.sleep(for: .seconds(1))
+        } catch {
+            _ = try? await operations.shell("kill \(reader); rm -f \(file)", limit: .seconds(15))
+            throw error
+        }
+        let result = try await operations.shell(
+            "kill \(reader); cat \(file) && rm \(file)", limit: .seconds(15))
+        try #require(result.exitCode == 0)
+        return Self.decode(result.stdout)
     }
 
     /// Android's cursor on the display, in pixels, from the input dump.
     private func cursor(_ operations: AdbGuestOperations) async throws -> CGPoint? {
         let dump = try await dumpInput(operations)
-        let pattern = #/(?i)(?:cursor|pointer|position)[^\n()]*\(\s*(-?[0-9.]+)\s*,\s*(-?[0-9.]+)\s*\)/#
+        let pattern = #/hoveringPointers=\[Pointer\(id=\d+, MOUSE\) at \(([0-9.]+),\s*([0-9.]+)\)/#
         guard let match = dump.firstMatch(of: pattern), let x = Double(match.1), let y = Double(match.2) else {
             return nil
         }
@@ -207,10 +204,10 @@ struct KeyboardMouseGuestTests {
     func theKeyboardIsAnExternalAlphabeticDeviceOfAndroidOnlyWhileItIsPlugged() async throws {
         guard Self.enabled else { return }
         try await withAndroidGuest { _, operations in
-            // Before any hardware: the side keys are Android's only keyboard,
-            // and they are not alphabetic.
+            // Start unplugged even if the Simulator forwarded its own keyboard at boot.
+            try #require(LoaderHardwareInputRuntime().setConnected(.keyboard, false))
+            try #require(try await eventually { try await noneListed([Self.keyboard], operations) })
             let before = try await dumpInput(operations)
-            #expect(block(named: Self.keyboard, in: before) == nil, "the keyboard is listed before it is plugged")
             let sideKeys = try #require(block(named: Self.sideKeys, in: before), "dumpsys input: \(before)")
             #expect(!sideKeys.contains("KeyboardType: 2"), "the side keys are alphabetic: \(sideKeys)")
 
@@ -237,21 +234,21 @@ struct KeyboardMouseGuestTests {
                 try await Task.sleep(for: .milliseconds(300))
                 session.input.keyUp(usage: 0x04)
             }
-            let presses = records.filter { $0.type == Record.key && $0.code == Record.keyA }.map(\.value)
+            let presses = values(records, type: Record.key, code: Record.keyA)
             #expect(presses == [1, 0], "KEY_A events: \(presses)")
 
             // Caps Lock: the key toggles Android's light, and the light
             // reaches the host, which taps the key again when iOS's Caps
             // Lock is not the guest's.
-            session.input.keyDown(usage: 0x39, alphaShift: true)
-            session.input.keyUp(usage: 0x39)
-            #expect(try await eventually { try await capsLockLight(operations) == true }, "the light did not come on")
-            try await Task.sleep(for: .seconds(2))
-            session.input.keyDown(usage: 0x04, alphaShift: false)
-            session.input.keyUp(usage: 0x04)
-            #expect(
-                try await eventually { try await capsLockLight(operations) == false },
-                "the host did not bring Android's Caps Lock back to iOS's")
+            let events = try await reading(operations, node: keys) {
+                session.input.keyDown(usage: 0x39, alphaShift: true)
+                session.input.keyUp(usage: 0x39)
+                try await Task.sleep(for: .seconds(2))
+                session.input.keyDown(usage: 0x04, alphaShift: false)
+                session.input.keyUp(usage: 0x04)
+            }
+            let lights = values(events, type: Record.led, code: Record.capsLock)
+            #expect(lights == [1, 0], "Caps Lock LED events: \(lights)")
 
             // The unplug removes the device once iOS reports no keyboard and
             // the delay has passed.
@@ -276,8 +273,10 @@ struct KeyboardMouseGuestTests {
             // The mouse is plugged by its use: iOS reports one and the pointer
             // moves over the display.
             presence.report(mouse: true)
-            session.input.hover(position(0.25, 0.75), at: CGPoint(x: 1, y: 1), beginning: true)
-            session.input.hover(position(0.25, 0.75), at: CGPoint(x: 2, y: 1), beginning: false)
+            // The first hover plugs the pointer. A later move must change both
+            // coordinates for Linux to report both axes to the reader.
+            session.input.hover(position(0.5, 0.5), at: CGPoint(x: 1, y: 1), beginning: true)
+            session.input.hover(position(0.5, 0.5), at: CGPoint(x: 2, y: 1), beginning: false)
             #expect(
                 try await eventually { try await allListed([Self.mouse, Self.pointer], operations) },
                 "the mouse and the pointer did not appear together")
@@ -297,19 +296,22 @@ struct KeyboardMouseGuestTests {
                 try await Task.sleep(for: .milliseconds(300))
                 session.input.pointerTouch(.ended, at: position(target.x, target.y), buttons: 0)
             }
-            let xs = pointerEvents.filter { $0.type == Record.absolute && $0.code == Record.multitouchPositionX }
-            let ys = pointerEvents.filter { $0.type == Record.absolute && $0.code == Record.multitouchPositionY }
-            #expect(xs.contains { abs(Double($0.value) - target.x * 32767) < 40 }, "X events: \(xs.map(\.value))")
-            #expect(ys.contains { abs(Double($0.value) - target.y * 32767) < 40 }, "Y events: \(ys.map(\.value))")
-            let buttons = pointerEvents.filter { $0.type == Record.key && $0.code == Record.leftButton }.map(\.value)
+            let buttons = values(pointerEvents, type: Record.key, code: Record.leftButton)
             #expect(buttons == [1, 0], "the left button: \(buttons)")
 
-            // Android's cursor is where the pointer is, on the display.
+            // Android maps an absolute mouse to both axes with the same scale.
             let size = try await operations.shell("wm size").text
-            let cursorAt = try #require(try await cursor(operations), "the input dump shows no cursor")
             let sizes = size.matches(of: #/([0-9]+)x([0-9]+)/#)
             let pixels = try #require(sizes.last, "wm size: \(size)")
             let width = try #require(Double(pixels.1)), height = try #require(Double(pixels.2))
+            let scale = 32767 / max(width, height)
+            let xs = values(pointerEvents, type: Record.absolute, code: Record.multitouchPositionX)
+            let ys = values(pointerEvents, type: Record.absolute, code: Record.multitouchPositionY)
+            #expect(xs.contains { abs(Double($0) - target.x * width * scale) < 40 }, "X events: \(xs)")
+            #expect(ys.contains { abs(Double($0) - target.y * height * scale) < 40 }, "Y events: \(ys)")
+
+            // Android's cursor is where the pointer is, on the display.
+            let cursorAt = try #require(try await cursor(operations), "the input dump shows no cursor")
             #expect(abs(cursorAt.x - target.x * width) < 0.05 * width, "cursor \(cursorAt) on \(size)")
             #expect(abs(cursorAt.y - target.y * height) < 0.05 * height, "cursor \(cursorAt) on \(size)")
 
@@ -317,7 +319,7 @@ struct KeyboardMouseGuestTests {
             let wheel = try await reading(operations, node: mouseNode) {
                 session.input.scroll(translation: CGPoint(x: 0, y: 64), continuous: true, beginning: true)
             }
-            let steps = wheel.filter { $0.type == Record.relative && $0.code == Record.relativeWheel }.map(\.value)
+            let steps = values(wheel, type: Record.relative, code: Record.relativeWheel)
             #expect(steps == [1], "wheel steps: \(steps)")
 
             // The unplug takes both devices away together.
@@ -355,10 +357,10 @@ struct KeyboardMouseGuestTests {
                     session.update(running: true, foreground: false)
                     try await Task.sleep(for: .milliseconds(500))
                 }
-                let buttons = pointerEvents.filter { $0.type == Record.key && $0.code == Record.leftButton }.map(\.value)
+                let buttons = values(pointerEvents, type: Record.key, code: Record.leftButton)
                 #expect(buttons == [1, 0], "the left button: \(buttons)")
             }
-            let presses = keyEvents.filter { $0.type == Record.key && $0.code == Record.keyA }.map(\.value)
+            let presses = values(keyEvents, type: Record.key, code: Record.keyA)
             #expect(presses == [1, 0], "KEY_A events: \(presses)")
 
             // Back in front, the guest hears keys again.
@@ -367,7 +369,7 @@ struct KeyboardMouseGuestTests {
                 session.input.keyDown(usage: 0x04, alphaShift: false)
                 session.input.keyUp(usage: 0x04)
             }
-            #expect(again.filter { $0.type == Record.key && $0.code == Record.keyA }.map(\.value) == [1, 0])
+            #expect(values(again, type: Record.key, code: Record.keyA) == [1, 0])
         }
     }
 }
