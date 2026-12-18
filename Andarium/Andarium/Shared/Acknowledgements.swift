@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import AndariumCore
 import GuestHostCore
 import SwiftUI
 
@@ -71,7 +72,7 @@ struct AcknowledgementsView: View {
 
     var body: some View {
         GuestAcknowledgementsView(
-            acknowledgements: .bundled, rootCarried: model.rootAvailable,
+            acknowledgements: .bundled, rootCarried: model.availableRootProviders.contains(.magisk),
             title: Text("Acknowledgements"),
             footer: Text("Android, LineageOS, Linux and the other names and marks here belong to their owners. They identify the software built into Andarium and imply no endorsement."),
             heading: \.heading, destination: InfoPage.license
@@ -85,7 +86,7 @@ struct LicenseView: View {
 
     var body: some View {
         GuestLicenseView(
-            projectID: projectID, acknowledgements: .bundled, rootCarried: model.rootAvailable,
+            projectID: projectID, acknowledgements: .bundled, rootCarried: model.availableRootProviders.contains(.magisk),
             copyrightLabel: String(localized: "Copyright"), licenseLabel: String(localized: "License"),
             projectName: \.displayName, introduction: \.introduction,
             destination: InfoPage.license,

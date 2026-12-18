@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+import AndariumCore
+import AndariumCoreTestSupport
 import CryptoKit
 import Foundation
 import GuestHostCore
+import SwiftUI
 import Testing
 @testable import Andarium
 
@@ -110,7 +113,27 @@ struct AcknowledgementsTests {
         #expect(acknowledgements.project("android")?.introduction == nil)
     }
 
-    @Test func magiskAndBusyBoxAreListedOnlyWhereTheReleaseCarriesRoot() throws {
+    @MainActor
+    @Test func theMagiskNoticeRequiresMagiskEvenWhenKernelSUIsAvailable() async throws {
+        let host = HostDevice(
+            name: "iPhone", processorCount: 6, memory: MemoryPolicy(maximumsMiB: [4096]), freeStorageBytes: 40_000_000_000
+        )
+        let model = AppModel(
+            guest: nil, host: host,
+            system: SystemInfo(version: "17", release: "r2", kernel: "Linux 6.18", architecture: "arm64, 4 KiB pages", appVersion: "1"),
+            capabilities: .device, createRequirementBytes: 1)
+        model.availableRootProviders = [.kernelsu]
+        let lease = try await HostWindow.take()
+        defer { lease.give() }
+        let controller = UIHostingController(rootView: LicenseView(projectID: "magisk").environment(model))
+        lease.window.rootViewController = controller
+        #expect(await ScreenTree.eventuallyTrue { ScreenTree.labels(in: controller.view).contains("No license") })
+        model.availableRootProviders.append(.magisk)
+        let license = try #require(acknowledgements.project("magisk")?.license)
+        #expect(await ScreenTree.eventuallyTrue { ScreenTree.labels(in: controller.view).contains { $0.contains(license) } })
+    }
+
+    @Test func magiskAndBusyBoxAreListedOnlyWhereTheReleaseCarriesMagisk() throws {
         let magisk = try #require(acknowledgements.project("magisk"))
         let busybox = try #require(acknowledgements.project("busybox"))
         let system = try #require(acknowledgements.groups.first { $0.id == "system" })

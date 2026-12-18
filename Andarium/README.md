@@ -118,8 +118,9 @@ Frameworks write to `.build/kernarium-xcframeworks` (shared with Kernarium).
 `UmlArm64Aot.xcframework` is packaged for Simulator runtimes from the accepted
 AOT artifact and for device runtimes when `accepted-aot.env` accepts it for
 archives (or via `-DUML_AOT_ARTIFACT=DIR` for measurement builds).
-`stage-system-image.py` verifies the accepted release manifest, layout and any
-Magisk `root/` files (`verify-magisk-boot.py`) into `.build/andarium-system`.
+`stage-system-image.py` verifies the accepted release manifest, layout, Magisk
+files and selected KernelSU and GApps companions, then stages the system in
+`.build/andarium-system`.
 Staging uses installed companions offline by default, while `--build-gapps`
 builds the [MindTheGapps companion](../android/lineage-24/README.md#root-files)
 and downloads its pinned archive on a cache miss.
@@ -174,7 +175,7 @@ On Release and AltStore install/archive actions, two gates run:
 
 - [`scripts/check-embedded-artifacts.py`](../scripts/check-embedded-artifacts.py)
   verifies the accepted Android release, kernel (neutral `kernarium@kernarium`
-  banner), Magisk root files, AOT framework (`--aot`), and Acknowledgements
+  banner), Magisk files, KernelSU and GApps companions, AOT framework and Acknowledgements
   digest (`--acknowledgements`) match the archived commit and staged/packaged
   outputs; unsigned proofs and dirty inputs fail, and pending input changes
   require an explicit `PENDING_INPUTS_DECISION`. The same phase fails an
@@ -374,7 +375,7 @@ show the end screen and require reopening the app.
   guest coverage: `MediaBackgroundGuestTests`.
 - **No Google apps, on purpose.** First-boot screen and every Send feedback
   sheet state that Android ships without Google apps when the bundled release
-  does not carry `gapps/` (`NoGoogleNotice`); these are the sole strings
+  lacks a regular `gapps/manifest.json` file (`NoGoogleNotice`). These are the sole strings
   permitted to name Google (`scripts/localization.py`).
 - **Slow start.** After a patience threshold on the pause-aware `GuestRunClock`
   (`SlowStart`), the boot screen offers synced Stop (`RunStop`/`StopSettle`)
@@ -465,13 +466,13 @@ show the end screen and require reopening the app.
   `KERNARIUM_CAMERA_SOURCE` on Simulator (opt-in `CameraGuestTests`).
 - **Root.** Shown only when the bundled release carries `root/` (Magisk) or
   `ksu/` (KernelSU) (`RootRelease`), offering a single-provider Magisk switch
-  when only Magisk is bundled and a tri-state Off / Magisk / KernelSU menu
-  otherwise. Boots `root/init_boot-magisk.img` or `ksu/init_boot-ksu.img`
+  when only Magisk is bundled. Otherwise the menu offers Off and each bundled
+  provider. Boots `root/init_boot-magisk.img` or `ksu/init_boot-ksu.img`
   ([boot selection](../darwin/device/block/README.md#boot-selection)), installs
   and launches the active provider's manager APK (`RootAppStep`) without
   removing the previous provider's manager app, pauses the selected provider
   after its own incomplete rooted start recorded in `SessionRecord`, and
-  offers one-shot `safe_mode` recovery starts when the release supports it
+  offers a one-shot `safe_mode` option for a normal boot when the release supports it
   (`andarium/root.txt`). The [KernelSU companion](../android/lineage-24/README.md)
   identifies its manager by package name and signing certificate. A change
   of identity starts a new installation record even at the same version.
@@ -562,9 +563,9 @@ authorized via `android_adb_public_key`.
   earlier run is dropped. A request that is not confirmed is logged and never
   fails the action. A batch asks through the operations it began with, so one
   that a restart or the run's end cut short asks nothing of the guest that
-  follows (the person's own cancel still asks once). The boot's Magisk app
-  install asks without waiting, so that the 45 second limit of its step counts
-  the install alone.
+  follows (the person's own cancel still asks once). The root manager install
+  requests write-back without waiting. Its 45-second budget covers the package
+  check, installation and launch together.
 - **Split app containers.** Installs `.apks`, `.xapk` and `.apkm` (never `.zip`
   or `.aab`) in place via bounded `ZipArchive` (`ApkContainer`, `BundleTable`):
   matches bundletool `toc.pb` variants and install-time asset packs strictly to
@@ -625,7 +626,7 @@ Info covers linked libraries, including LLVM on the Simulator. The
 `scripts/acknowledgements.py --verify` check compares the bundled notices
 with pinned sources and accepted artifact records. The tooling test checks
 the rendered digests and framework and prefix coverage. Magisk and BusyBox
-appear only when the bundled release carries root (`requires_root`). AOT translated
+appear only when the bundled release carries Magisk (`requires_root`). AOT translated
 library notices come from the AOT artifact's `licences.json` ("Translated
 system libraries" under AOSP, shown only when `UmlArm64Aot.framework` is
 embedded) and their digest is verified at archive time.
