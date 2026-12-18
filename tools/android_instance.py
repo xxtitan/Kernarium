@@ -21,8 +21,6 @@ every implementation of them (this one, the Andarium app) must reproduce.
 
 from __future__ import annotations
 
-__import__("sys").dont_write_bytecode = True
-
 import contextlib
 import datetime
 import fcntl
@@ -30,11 +28,14 @@ import json
 import os
 import re
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping
+
+sys.dont_write_bytecode = True
 
 SCHEMA = 1
 DATA_DISK = "data.img"

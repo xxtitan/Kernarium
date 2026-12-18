@@ -10,22 +10,21 @@ the file operations that apply a decision.
 
 from __future__ import annotations
 
-__import__("sys").dont_write_bytecode = True
-
 import datetime
 import fcntl
 import importlib.util
 import json
 import os
-from pathlib import Path
 import sys
 import tempfile
 import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from unittest import mock
 
+sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[3]
 SPEC = importlib.util.spec_from_file_location(
     "android_instance", ROOT / "tools/android_instance.py"
