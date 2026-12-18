@@ -27,7 +27,7 @@ enum RootPreview {
 
     static func apply(screen: String, to model: AppModel, freeze: Bool) {
         guard handles(screen) else { return }
-        model.rootAvailable = true
+        model.availableRootProviders = [.magisk]
         // The release of the safe-start screens turns the host's argument into Android's safe mode.
         model.rootSafeModeAvailable = screen.hasPrefix("home-root-safe")
         switch screen {

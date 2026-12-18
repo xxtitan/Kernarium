@@ -2,8 +2,8 @@
 
 import Foundation
 
-/// The boot screen's Magisk app step: after Android has booted with root, the
-/// application asks the guest whether the official Magisk app is there and puts
+/// After Android has booted with root, the application asks the guest
+/// whether the selected provider's manager app is there and puts
 /// it in when it is not (`RootInstallRule`). The check, the install and the
 /// opening of the app (`MagiskAppOpening`) are bounded together by `limit`;
 /// past it, or on a failure, the boot goes on with root on and no app, and
@@ -98,6 +98,7 @@ public enum RootAppStep {
             attempt.set(tried)
             await installing()
             do {
+                try Task.checkCancellation()
                 try await install()
             } catch {
                 return .failed(tried)

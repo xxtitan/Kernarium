@@ -49,7 +49,7 @@ public struct SessionRecord: Equatable, Sendable {
     public var bootProgress: BootProgress?
     /// Which ramdisk the boot started with, when the record says (the runtime
     /// writes it for a guest that reports its boot): the release's own, the
-    /// Magisk-patched one, or recovery's. The record of a boot the runtime
+    /// selected root provider's, or recovery's. The record of a boot the runtime
     /// never began has none.
     public var ramdisk: BootRamdisk?
 
@@ -60,9 +60,7 @@ public struct SessionRecord: Equatable, Sendable {
     public enum BootRamdisk: String, Equatable, Sendable {
         case stock, root, recovery, kernelsu
 
-        public var isRooted: Bool {
-            self == .root || self == .kernelsu
-        }
+        public var isRooted: Bool { rootProvider != nil }
 
         public var rootProvider: RootProvider? {
             switch self {

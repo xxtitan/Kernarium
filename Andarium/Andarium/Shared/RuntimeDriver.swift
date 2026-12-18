@@ -312,16 +312,10 @@ protocol RuntimeDriver: AnyObject, OldAppsSource, AndroidAppsSource, JitDriver {
     /// only then does the start hold the root choices until that decision
     /// (`AppModel.holdRootChoicesForJitDecision`), since nothing else lets them go.
     var releasesRootChoicesAtJitDecision: Bool { get }
-    /// The root the carried release holds (`RootRelease`), nil when it holds
-    /// none: the boot screen's Magisk app step needs it.
+    /// The manager apps in the staged release, if any.
     var rootRelease: RootRelease? { get }
-    /// The release's own copy of the official Magisk app, which the step puts
-    /// in the guest; nil with no root.
-    var rootApkURL: URL? { get }
-    func rootApkURL(for provider: RootProvider) -> URL?
     /// Puts the release's own copy of the manager app in the guest, reading it
     /// from the file it opens without following a link (`RootRelease.openApk`).
-    func installRootApp() async throws
     func installRootApp(for provider: RootProvider) async throws
     /// The runtime's record of the run the last `begin` asked for, as it stands:
     /// which ramdisk the boot used (`SessionRecord.ramdisk`), how far it got
@@ -366,19 +360,7 @@ extension RuntimeDriver {
     var releasesRootChoicesAtJitDecision: Bool { false }
     /// A driver with no release to read has no root to offer.
     var rootRelease: RootRelease? { nil }
-    var rootApkURL: URL? { nil }
-    func rootApkURL(for provider: RootProvider) -> URL? {
-        if provider == .magisk, let rootApkURL { return rootApkURL }
-        return rootRelease?.apkURL(for: provider, in: URL(fileURLWithPath: "/release"))
-    }
-    func installRootApp() async throws { throw CancellationError() }
-    func installRootApp(for provider: RootProvider) async throws {
-        if provider == .magisk {
-            try await installRootApp()
-        } else {
-            throw CancellationError()
-        }
-    }
+    func installRootApp(for provider: RootProvider) async throws { throw CancellationError() }
     var guestShell: (any GuestShell)? { nil }
     var portForwarding: (any PortForwardingSource)? { nil }
     func currentSessionRecord() -> SessionRecord? { nil }

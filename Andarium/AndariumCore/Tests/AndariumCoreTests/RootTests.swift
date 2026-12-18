@@ -37,7 +37,7 @@ struct RootReleaseTests {
         for version: Any in [0, -1, "31100", true, 3.5, 1e30, 2_147_483_648, UInt64.max] {
             #expect(RootRelease(manifest: manifest(version: version)) == nil, "version \(version)")
         }
-        #expect(RootRelease(manifest: manifest(version: 2_147_483_647))?.versionCode == 2_147_483_647)
+        #expect(RootRelease(manifest: manifest(version: 2_147_483_647))?.magisk?.versionCode == 2_147_483_647)
         // A number written as a fraction or an exponent is no integer, whatever its value.
         for written in ["31100.0", "3.11e4", "31100.5"] {
             let text = String(decoding: manifest(), as: UTF8.self).replacingOccurrences(
@@ -69,7 +69,7 @@ struct RootReleaseTests {
         #expect(RootRelease.carried(in: folder, manifest: data) == nil)
         try Data("app".utf8).write(to: folder.appendingPathComponent("root/Magisk-v31.1.apk"))
         let release = try #require(RootRelease.carried(in: folder, manifest: data))
-        #expect(release.apkURL(in: folder).lastPathComponent == "Magisk-v31.1.apk")
+        #expect(release.magisk?.apkPath == "root/Magisk-v31.1.apk")
         // A link in the place of the image is not the release's own file.
         let image = folder.appendingPathComponent(RootRelease.bootImage)
         let elsewhere = folder.appendingPathComponent("elsewhere.img")
@@ -120,40 +120,40 @@ struct RootReleaseTests {
         try Data("not root's app".utf8).write(to: folder.appendingPathComponent("outside.apk"))
         // A NUL ends the name the filesystem is given: this component is ".." to it and not to Swift.
         let sneaky = "root/..\u{0}x/outside.apk"
-        #expect(RootRelease(manifest: manifest(apk: sneaky))?.apkPath == sneaky, "the manifest reader sees a name")
+        #expect(RootRelease(manifest: manifest(apk: sneaky))?.magisk?.apkPath == sneaky, "the manifest reader sees a name")
         #expect(RootRelease.carried(in: folder, manifest: manifest(apk: sneaky)) == nil)
         let release = RootRelease(versionName: "v31.1", versionCode: 31_100, apkPath: sneaky)
-        #expect(throws: POSIXError.self) { try release.openApk(in: folder, capacity: 16) }
+        #expect(throws: POSIXError.self) { try release.openApk(for: .magisk, in: folder, capacity: 16) }
         // The same for a NUL anywhere, and for the plain forms.
         for path in [
             "root/Magisk-v31.1.apk\u{0}", "root/Mag\u{0}isk-v31.1.apk", "root/.\u{0}x/outside.apk", "root/./Magisk-v31.1.apk",
             "root/../outside.apk", "root//Magisk-v31.1.apk", "",
         ] {
             let odd = RootRelease(versionName: "v31.1", versionCode: 31_100, apkPath: path)
-            #expect(throws: POSIXError.self) { try odd.openApk(in: folder, capacity: 16) }
+            #expect(throws: POSIXError.self) { try odd.openApk(for: .magisk, in: folder, capacity: 16) }
         }
         // A name that only looks like the plain ones is a name, and the file is read.
         let ordinary = RootRelease(versionName: "v31.1", versionCode: 31_100, apkPath: "root/Magisk-v31.1.apk")
-        #expect(try ordinary.openApk(in: folder, capacity: 16).size == 3)
+        #expect(try ordinary.openApk(for: .magisk, in: folder, capacity: 16).size == 3)
     }
 
     @Test func theAppIsUploadedFromTheFileThatWasOpenedAndChecked() throws {
         let folder = try releaseFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let release = try #require(RootRelease.carried(in: folder, manifest: manifest()))
-        let reader = try release.openApk(in: folder, capacity: 16)
+        let reader = try release.openApk(for: .magisk, in: folder, capacity: 16)
         #expect(reader.size == 3)
         // The path is replaced after the open by a link to another file.
-        let apk = release.apkURL(in: folder)
+        let apk = folder.appendingPathComponent(try #require(release.magisk).apkPath)
         let other = folder.appendingPathComponent("other.apk")
         try Data("not the release's app".utf8).write(to: other)
         try FileManager.default.removeItem(at: apk)
         try FileManager.default.createSymbolicLink(at: apk, withDestinationURL: other)
         #expect(try reader.read(upTo: 16) == Data("app".utf8))
         // A new open refuses the link, and so does a path of another shape.
-        #expect(throws: POSIXError.self) { try release.openApk(in: folder, capacity: 16) }
+        #expect(throws: POSIXError.self) { try release.openApk(for: .magisk, in: folder, capacity: 16) }
         let escaping = RootRelease(versionName: "v31.1", versionCode: 31_100, apkPath: "root/../other.apk")
-        #expect(throws: POSIXError.self) { try escaping.openApk(in: folder, capacity: 16) }
+        #expect(throws: POSIXError.self) { try escaping.openApk(for: .magisk, in: folder, capacity: 16) }
     }
 }
 
@@ -292,6 +292,34 @@ struct RootStateTests {
             """
         let read = try JSONDecoder().decode(Guest.self, from: Data(odd.utf8))
         #expect(read.root.on && read.root.attention == nil)
+    }
+
+    @Test func onlyAnAbsentProviderCanMigrateTheLegacySwitch() throws {
+        for raw in [#""unknown""#, "null"] {
+            let json = #"{"on":true,"provider":\#(raw),"attention":"failedStart"}"#
+            let state = try JSONDecoder().decode(RootState.self, from: Data(json.utf8))
+            #expect(state.provider == nil)
+            #expect(state.attention == nil)
+        }
+        struct Legacy: Decodable { let on: Bool }
+        for provider in RootProvider.allCases {
+            var state = RootState()
+            state.setProvider(provider)
+            let data = try JSONEncoder().encode(state)
+            let legacy = try JSONDecoder().decode(Legacy.self, from: data)
+            #expect(legacy.on == (provider == .magisk))
+            #expect(try JSONDecoder().decode(RootState.self, from: data).provider == provider)
+        }
+    }
+
+    @Test func aChangedSelectionClearsOneShotBootOptions() {
+        var state = RootState()
+        state.setProvider(.magisk)
+        state.startProvider = .magisk
+        state.startSafe = true
+        state.setProvider(.kernelsu)
+        #expect(state.startProvider == nil)
+        #expect(!state.startSafe)
     }
 
     @Test func turningRootOffEndsThePeriodAndWhatWaitedForADecision() {
@@ -810,6 +838,8 @@ actor RootCounter {
         #expect(dual.kernelsu?.packageName == "me.weishu.kernelsu")
         #expect(dual.magisk?.packageName == MagiskApp.package)
         let reportText = RootReport.text(state: ksuState, release: dual, lastBoot: .kernelsu)
+        let switched = RootReport.text(state: ksuState, release: dual, lastBoot: .root)
+        #expect(switched.contains("last start booted the Magisk ramdisk: yes"))
         #expect(reportText.contains("root switch: on (KernelSU)"))
         #expect(reportText.contains("last start booted the KernelSU ramdisk: yes"))
         #expect(reportText.contains("Magisk v31.1 (31100), KernelSU v3.3.1 (32680)"))

@@ -19,7 +19,6 @@ final class RootStartTests {
         name: "iPad", processorCount: 6, memory: MemoryPolicy(maximumsMiB: [4096]), freeStorageBytes: 40_000_000_000
     )
     private let release = RootRelease(versionName: "v31.1", versionCode: 31100, apkPath: "root/Magisk-v31.1.apk")
-    private let apk = URL(fileURLWithPath: "/release/root/Magisk-v31.1.apk")
 
     /// What the image answers to the commands that open the Magisk app once it
     /// is in: user 0 unlocked, the launcher activity, a start the activity
@@ -104,11 +103,10 @@ final class RootStartTests {
         let driver = StubDriver(plan: .normal)
         if carries {
             driver.rootRelease = release
-            driver.rootApkURL = apk
         }
         driver.guestShell = shell
         model.driver = driver
-        model.rootAvailable = available
+        model.availableRootProviders = available ? [.magisk] : []
         model.refreshPlan()
         return (model, driver)
     }
@@ -160,6 +158,38 @@ final class RootStartTests {
         #expect(again == 0)
         #expect(driver.rootInstalls == 1)
         #expect(!model.rootAppInstalling)
+    }
+
+    @Test func theConfirmedProviderIsTheOneStartedAndInstalled() async throws {
+        let shell = Shell(listing: "")
+        let (model, driver) = model(rootOn: true, shell: shell)
+        let dual = try #require(RootRelease(
+            magisk: release.magisk,
+            kernelsu: .init(versionName: "v3.3.2", versionCode: 32_767, apkPath: "ksu/manager.apk")))
+        driver.rootRelease = dual
+        model.availableRootProviders = dual.availableProviders
+        model.guest?.root.startProvider = .magisk
+        model.selectRootProvider(.kernelsu)
+        #expect(model.pendingRootProvider == .kernelsu)
+        model.cancelRootWarning()
+        #expect(model.rootProvider == .magisk)
+        model.selectRootProvider(.kernelsu)
+        let presented = try #require(model.pendingRootProvider)
+        // SwiftUI may clear the presentation binding before dispatching the button.
+        model.cancelRootWarning()
+        model.confirmRoot(presented)
+        #expect(model.displayedRootProvider == .kernelsu)
+        #expect(driver.savedGuest?.root.provider == .kernelsu)
+        model.start(.normal)
+        #expect(driver.begunGuests.last?.root.startProvider == .kernelsu)
+        #expect(driver.sessionRecord?.ramdisk == .kernelsu)
+        driver.install = { _ in throw InstanceError.refused("No.") }
+        await model.runRootAppStep(kind: .normal) {}
+        #expect(driver.installedRootProviders == [.kernelsu])
+        #expect(shell.commands.first == "pm list packages --show-versioncode me.weishu.kernelsu")
+        #expect(model.alert?.title == RootWords.appFailedTitle(for: .kernelsu))
+        #expect(model.guest?.root.ksuAppInstall?.installed == false)
+        #expect(model.guest?.root.appInstall == nil)
     }
 
     @Test func aFailedInstallIsAnAlertAndTheBootGoesOnWithTheStateUnchanged() async {
@@ -261,7 +291,8 @@ final class RootStartTests {
         // The app is in; the person stops the start, turns root off and on again.
         model.runEnded(RunEnd(result: -5, stoppedByUser: true), uptimeSeconds: 10)
         model.setRoot(false)
-        model.confirmRoot()
+        model.selectRootProvider(.magisk)
+        model.confirmRoot(.magisk)
         shell.release()
         await task.value
         #expect(driver.rootInstalls == 1)
@@ -280,7 +311,8 @@ final class RootStartTests {
         await shell.waitUntilOpening()
         // The same boot, the same run: only the period of the switch moved.
         model.setRoot(false)
-        model.confirmRoot()
+        model.selectRootProvider(.magisk)
+        model.confirmRoot(.magisk)
         shell.release()
         await task.value
         #expect(model.guest?.root.appVersionCode == nil && model.guest?.root.appEverHandled == false)
@@ -298,6 +330,7 @@ final class RootStartTests {
         shell.release()
         await task.value
         try? await Task.sleep(for: .milliseconds(100))
+        #expect(driver.rootInstalls == 0, "an earlier boot installed an app into a later one")
         #expect(model.alert == nil, "a stopped boot's install told the person of its failure")
         #expect(!model.rootAppInstalling, "a stopped boot's install added a step to the next boot")
     }
@@ -336,6 +369,15 @@ final class RootStartTests {
         var text = "uml-session 8\nstate ended\nend \(end)\nstatus \(status)\npid 1\nboot \(boot)\nrestarts 0\n"
         if let ramdisk { text += "ramdisk \(ramdisk)\n" }
         return text
+    }
+
+    @Test func aPanicWithAnotherProviderDoesNotPauseTheCurrentSelection() throws {
+        let (model, _) = model(rootOn: true)
+        let directory = try diagnostics(record: record(end: "guest-panic", ramdisk: "kernelsu"))
+        defer { try? FileManager.default.removeItem(at: directory) }
+        model.adoptDiagnostics(in: directory, containers: [], endedOutOfForeground: false)
+        #expect(model.rootProvider == .magisk)
+        #expect(model.rootAttention == nil)
     }
 
     @Test func aPanicBeforeAndroidBootedPausesRootAtLaunchAndSavesIt() throws {

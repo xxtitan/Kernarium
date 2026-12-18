@@ -25,8 +25,7 @@ public enum RootReport {
     public static func text(
         state: RootState, release: RootRelease?, lastBoot: SessionRecord.BootRamdisk? = nil, safeStart: Bool = false
     ) -> String {
-        let activeProvider: RootProvider = (lastBoot == .kernelsu || state.provider == .kernelsu)
-            ? .kernelsu : .magisk
+        let activeProvider = lastBoot?.rootProvider ?? state.provider ?? .magisk
         let providerLabel = activeProvider.displayName
         let switchState: String
         switch state.provider {
@@ -51,7 +50,7 @@ public enum RootReport {
             var parts: [String] = []
             if let m = release.magisk { parts.append("Magisk \(m.versionName) (\(m.versionCode))") }
             if let k = release.kernelsu { parts.append("KernelSU \(k.versionName) (\(k.versionCode))") }
-            carried = parts.isEmpty ? "no" : parts.joined(separator: ", ")
+            carried = parts.joined(separator: ", ")
         } else {
             carried = "no"
         }

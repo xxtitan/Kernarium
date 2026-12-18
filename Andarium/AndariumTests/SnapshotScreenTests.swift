@@ -583,7 +583,7 @@ final class SnapshotsModelTests {
 
     @Test func aSnapshotTakenWhileTheRootedUpdateCardIsUpClosesIt() async {
         let s = setup([SnapshotSample.item("a")])
-        s.model.rootAvailable = true
+        s.model.availableRootProviders = [.magisk]
         s.model.guest?.root.setOn(true)
         s.model.plan = .update(from: "20261108-los24-r18", to: "20261109-los24-r20")
         #expect(s.model.rootUpdateNoticeIsShown(to: "20261109-los24-r20"))
@@ -598,7 +598,7 @@ final class SnapshotsModelTests {
         #expect(plain.model.guest?.root.updateNoticeClosed == nil)
         // A take that failed leaves the card.
         let refused = setup([SnapshotSample.item("a")])
-        refused.model.rootAvailable = true
+        refused.model.availableRootProviders = [.magisk]
         refused.model.guest?.root.setOn(true)
         refused.model.plan = .update(from: "20261108-los24-r18", to: "20261109-los24-r20")
         await refused.store.reload()

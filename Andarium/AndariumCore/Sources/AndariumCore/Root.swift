@@ -58,9 +58,9 @@ public struct RootRelease: Equatable, Sendable {
     }
 
     public struct Variant: Equatable, Sendable {
-        public var versionName: String
-        public var versionCode: Int
-        public var apkPath: String
+        public let versionName: String
+        public let versionCode: Int
+        public let apkPath: String
         fileprivate var ksuManager: KsuManager?
 
         public var packageName: String { ksuManager?.packageName ?? MagiskApp.package }
@@ -79,37 +79,8 @@ public struct RootRelease: Equatable, Sendable {
     /// Companion KernelSU manifest path, relative to the release.
     public static let ksuManifest = "ksu/manifest.json"
 
-    public var magisk: Variant?
-    public var kernelsu: Variant?
-
-    private var primaryVariant: Variant {
-        magisk ?? kernelsu ?? Variant(versionName: "", versionCode: 1, apkPath: "")
-    }
-
-    /// "v31.1" (primary variant, Magisk when present).
-    public var versionName: String {
-        get { primaryVariant.versionName }
-        set {
-            if magisk != nil { magisk?.versionName = newValue }
-            else if kernelsu != nil { kernelsu?.versionName = newValue }
-        }
-    }
-
-    public var versionCode: Int {
-        get { primaryVariant.versionCode }
-        set {
-            if magisk != nil { magisk?.versionCode = newValue }
-            else if kernelsu != nil { kernelsu?.versionCode = newValue }
-        }
-    }
-
-    public var apkPath: String {
-        get { primaryVariant.apkPath }
-        set {
-            if magisk != nil { magisk?.apkPath = newValue }
-            else if kernelsu != nil { kernelsu?.apkPath = newValue }
-        }
-    }
+    public let magisk: Variant?
+    public let kernelsu: Variant?
 
     public var availableProviders: [RootProvider] {
         var providers: [RootProvider] = []
@@ -133,15 +104,20 @@ public struct RootRelease: Equatable, Sendable {
     public init?(magisk: Variant? = nil, kernelsu: Variant? = nil) {
         guard magisk != nil || kernelsu != nil, magisk?.ksuManager == nil else { return nil }
         self.magisk = magisk
+        var kernelsu = kernelsu
+        if kernelsu?.ksuManager == nil { kernelsu?.ksuManager = .official }
         self.kernelsu = kernelsu
-        if self.kernelsu?.ksuManager == nil { self.kernelsu?.ksuManager = .official }
     }
 
     /// The `root` object of a release manifest (schema 8), or nil when the
     /// release carries none or it is not one this reader accepts.
     public init?(manifest: Data) {
-        guard let object = try? JSONSerialization.jsonObject(with: manifest) as? [String: Any],
-            let root = object["root"] as? [String: Any],
+        guard let object = try? JSONSerialization.jsonObject(with: manifest) as? [String: Any] else { return nil }
+        self.init(magisk: Self.parseMagisk(object))
+    }
+
+    private static func parseMagisk(_ object: [String: Any]) -> Variant? {
+        guard let root = object["root"] as? [String: Any],
             let magisk = root["magisk"] as? [String: Any],
             let name = magisk["version_name"] as? String, Self.isVersionName(name),
             let number = magisk["version_code"] as? NSNumber, Self.isVersionCode(number),
@@ -150,7 +126,7 @@ public struct RootRelease: Equatable, Sendable {
             let image = root["boot_image"] as? [String: Any], let imagePath = image["path"] as? String,
             imagePath == Self.bootImage
         else { return nil }
-        self.init(versionName: name, versionCode: number.intValue, apkPath: apkPath)
+        return Variant(versionName: name, versionCode: number.intValue, apkPath: apkPath)
     }
 
     /// Parses `ksu/manifest.json` and returns the KernelSU variant and all
@@ -202,10 +178,6 @@ public struct RootRelease: Equatable, Sendable {
             .contains { $0.isEmpty || $0 == "." || $0 == ".." }
     }
 
-    static func isRootPath(_ path: String) -> Bool {
-        isSubdirectoryPath(path, directory: "root")
-    }
-
     /// Reads the Magisk and/or KernelSU root payloads carried in `folder`.
     /// If `manifest` declares a `root` object, both of its `root/` files must
     /// be regular files without links; if `folder` has a `ksu/` directory, its
@@ -235,10 +207,10 @@ public struct RootRelease: Equatable, Sendable {
 
         var magiskVariant: Variant?
         if manifestObject["root"] != nil {
-            guard let parsed = RootRelease(manifest: manifest),
+            guard let parsed = parseMagisk(manifestObject),
                 regular(bootImage), regular(parsed.apkPath)
             else { return nil }
-            magiskVariant = parsed.magisk
+            magiskVariant = parsed
         }
 
         var ksuVariant: Variant?
@@ -262,23 +234,10 @@ public struct RootRelease: Equatable, Sendable {
         }
         return try FileChunkReader(regularFileAt: selected.apkPath, under: folder, capacity: capacity)
     }
-
-    public func openApk(in folder: URL, capacity: Int) throws -> FileChunkReader {
-        try FileChunkReader(regularFileAt: apkPath, under: folder, capacity: capacity)
-    }
-
-    public func apkURL(for provider: RootProvider, in folder: URL) -> URL? {
-        variant(for: provider).map { folder.appendingPathComponent($0.apkPath) }
-    }
-
-    public func apkURL(in folder: URL) -> URL { folder.appendingPathComponent(apkPath) }
 }
 
-/// The guest's root: the person's switch, and what the application keeps so
-/// that a start that cannot boot with Magisk does not trap the person
-/// (`RootFallbackRule`) and the Magisk app is put in once and not forced back
-/// (`RootInstallRule`). It belongs to the guest: erasing the guest returns it
-/// to off.
+/// The guest's choice of root, its fallback after an unsuccessful start and
+/// the installation history of each provider's manager app.
 public struct RootState: Equatable, Codable, Sendable {
     /// What Home says of a root the application changed or paused itself.
     public enum Attention: String, Codable, Sendable {
@@ -422,22 +381,16 @@ public struct RootState: Equatable, Codable, Sendable {
     public mutating func setProvider(_ next: RootProvider?) {
         let previous = provider
         provider = next
+        startProvider = nil
+        startSafe = false
         attention = nil
         appAbsentKept = false
         ksuAppAbsentKept = false
         if next == nil {
-            appVersionCode = nil
-            appInstall = nil
-            ksuAppVersionCode = nil
-            ksuAppInstall = nil
-        } else if previous != nil, previous != next {
-            if previous == .magisk {
-                appVersionCode = nil
-                appInstall = nil
-            } else {
-                ksuAppVersionCode = nil
-                ksuAppInstall = nil
-            }
+            forgetApp(for: .magisk)
+            forgetApp(for: .kernelsu)
+        } else if let previous, previous != next {
+            forgetApp(for: previous)
         }
     }
 
@@ -513,14 +466,14 @@ public struct RootState: Equatable, Codable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        let explicitProvider = try? values.decodeIfPresent(RootProvider.self, forKey: .provider)
-        let legacyOn = try values.decodeIfPresent(Bool.self, forKey: .on) ?? false
-        if let explicitProvider {
-            provider = explicitProvider
+        if values.contains(.provider) {
+            let name = try values.decodeIfPresent(String.self, forKey: .provider)
+            provider = name.flatMap(RootProvider.init(rawValue:))
         } else {
-            provider = legacyOn ? .magisk : nil
+            provider = try values.decodeIfPresent(Bool.self, forKey: .on) == true ? .magisk : nil
         }
         attention = try? values.decodeIfPresent(Attention.self, forKey: .attention)
+        if provider == nil, attention != .turnedOffAfterFailure { attention = nil }
         appVersionCode = try values.decodeIfPresent(Int.self, forKey: .appVersionCode)
         appEverHandled = try values.decodeIfPresent(Bool.self, forKey: .appEverHandled) ?? false
         appInstall = try? values.decodeIfPresent(AppInstall.self, forKey: .appInstall)
@@ -535,10 +488,9 @@ public struct RootState: Equatable, Codable, Sendable {
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(on, forKey: .on)
-        if let provider {
-            try container.encode(provider, forKey: .provider)
-        }
+        // Earlier readers treat the switch as permission to start Magisk.
+        try container.encode(provider == .magisk, forKey: .on)
+        try container.encodeIfPresent(provider, forKey: .provider)
         try container.encodeIfPresent(attention, forKey: .attention)
         try container.encodeIfPresent(appVersionCode, forKey: .appVersionCode)
         try container.encode(appEverHandled, forKey: .appEverHandled)

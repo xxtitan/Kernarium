@@ -1129,14 +1129,9 @@ final class AppModel {
     /// Root providers carried by the staged Android release (`RootRelease`).
     var availableRootProviders: [RootProvider] = []
     /// Whether the staged Android release carries at least one root provider.
-    var rootAvailable: Bool {
-        get { !availableRootProviders.isEmpty }
-        set { availableRootProviders = newValue ? [.magisk] : [] }
-    }
+    var rootAvailable: Bool { !availableRootProviders.isEmpty }
     /// Root provider awaiting confirmation in `RootWarningAlert`.
     var pendingRootProvider: RootProvider?
-    /// The alert that asks before root is turned on is up (`Model+Root.swift`).
-    var rootWarningShowing = false
     /// The release this copy carries turns the host's safe-mode argument into
     /// Android's safe mode (`ReleaseBootOptions`): Home offers "Start in safe
     /// mode" only then. The device application reads it from the staged
@@ -1759,7 +1754,9 @@ final class AppModel {
         // guest kernel's panic ends the process, so no run end is seen
         // (`RootFallbackRule`). The record stays where it is until the pause
         // is saved.
-        if guest?.root.on == true, RootFallbackRule.endedBeforeBoot(previous.record) {
+        if let selected = guest?.root.provider, previous.record.ramdisk?.rootProvider == selected,
+            RootFallbackRule.endedBeforeBoot(previous.record)
+        {
             previousSessionHeld = true
             applyRootFallback()
             keepPreviousSessionIfDecided()

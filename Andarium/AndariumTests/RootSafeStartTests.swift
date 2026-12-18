@@ -28,7 +28,7 @@ final class RootSafeStartTests {
         var commands: [String] { lock.withLock { asked } }
         func run(_ command: String, limit: Duration) async throws -> GuestShellOutput {
             lock.withLock { asked.append(command) }
-            return GuestShellOutput(text: "", exitCode: 0)
+            return GuestShellOutput(text: "package:com.topjohnwu.magisk versionCode:31100\n", exitCode: 0)
         }
     }
 
@@ -45,10 +45,9 @@ final class RootSafeStartTests {
             guest: guest, host: host, system: system, capabilities: .device, createRequirementBytes: 1)
         let driver = StubDriver(plan: plan)
         driver.rootRelease = release
-        driver.rootApkURL = URL(fileURLWithPath: "/release/root/Magisk-v31.1.apk")
         driver.guestShell = shell
         model.driver = driver
-        model.rootAvailable = available
+        model.availableRootProviders = available ? [.magisk] : []
         model.rootSafeModeAvailable = safeMode
         model.refreshPlan()
         return (model, driver)
@@ -233,7 +232,7 @@ final class RootSafeStartTests {
         #expect(!model.rootSafeStartAlertShowing)
         model.startSafely()
         model.tryRootAgain()
-        model.reinstallMagiskApp()
+        model.reinstallRootApp()
         model.start(.normal, withoutRoot: true)
         #expect(driver.begun.isEmpty, "a start went ahead while the call to StikDebug waited")
         #expect(model.guest?.root == before, "a root action wrote its choices before it was refused")

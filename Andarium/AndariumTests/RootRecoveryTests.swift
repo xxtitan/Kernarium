@@ -34,10 +34,9 @@ final class RootRecoveryTests {
             guest: guest, host: host, system: system, capabilities: .device, createRequirementBytes: 1)
         let driver = StubDriver(plan: plan)
         driver.rootRelease = release
-        driver.rootApkURL = URL(fileURLWithPath: "/release/root/Magisk-v31.1.apk")
         driver.guestShell = shell
         model.driver = driver
-        model.rootAvailable = available
+        model.availableRootProviders = available ? [.magisk] : []
         model.refreshPlan()
         return (model, driver)
     }
@@ -186,7 +185,7 @@ final class RootRecoveryTests {
         model.guest?.root.appInstall = .init(reason: .absent, installed: true)
         model.guest?.root.appAbsentKept = true
         let period = model.rootPeriod
-        model.reinstallMagiskApp()
+        model.reinstallRootApp()
         #expect(model.guest?.root.appAbsentKept == false)
         #expect(model.guest?.root.appVersionCode == nil && model.guest?.root.appInstall == nil)
         #expect(model.guest?.root.on == true)
@@ -204,7 +203,7 @@ final class RootRecoveryTests {
 
     @Test func reinstallWithNoRowDoesNothing() {
         let (model, driver) = model()
-        model.reinstallMagiskApp()
+        model.reinstallRootApp()
         #expect(driver.begun.isEmpty)
     }
 
@@ -213,7 +212,7 @@ final class RootRecoveryTests {
         model.guest?.root.appAbsentKept = true
         model.host = HostDevice(
             name: "iPad", processorCount: 6, memory: MemoryPolicy(maximumsMiB: [4096]), freeStorageBytes: 0)
-        model.reinstallMagiskApp()
+        model.reinstallRootApp()
         #expect(driver.begun.isEmpty)
         #expect(model.startBlocked)
     }

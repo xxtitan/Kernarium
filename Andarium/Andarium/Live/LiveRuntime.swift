@@ -1471,19 +1471,11 @@ final class LiveRuntime: RuntimeDriver {
         await operations.guestProcFiles()
     }
 
-    /// The root the carried release holds, read at launch; nil for a release
-    /// with none. The run asks the runtime for the release's own Magisk ramdisk
-    /// only while `Guest.root.startRooted` says so.
+    /// The root providers carried by the staged release, read at launch.
     var rootRelease: RootRelease?
-
-    var rootApkURL: URL? { rootRelease?.apkURL(in: storage.releaseDirectory) }
 
     /// The start's decision on the JIT comes before anything else of the preparation (`decideJit`).
     var releasesRootChoicesAtJitDecision: Bool { true }
-
-    func rootApkURL(for provider: RootProvider) -> URL? {
-        rootRelease?.apkURL(for: provider, in: storage.releaseDirectory)
-    }
 
     var guestShell: (any GuestShell)? { AdbGuestShell(operations: operations) }
 
@@ -1500,10 +1492,6 @@ final class LiveRuntime: RuntimeDriver {
     func retireRunRecord() { runRecord?.retire() }
 
     var retiredAnEarlierRun: Bool { runRecord?.retiredAnEarlierRun ?? false }
-
-    func installRootApp() async throws {
-        try await installRootApp(for: .magisk)
-    }
 
     func installRootApp(for provider: RootProvider) async throws {
         guard let release = rootRelease, let variant = release.variant(for: provider) else {

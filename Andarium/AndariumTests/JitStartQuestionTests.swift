@@ -354,7 +354,7 @@ struct JitStartQuestionTests {
             case .tryRootAgain: model.tryRootAgain()
             case .startInSafeMode: model.startSafely()
             case .startWithoutRoot: model.start(.normal, withoutRoot: true)
-            case .reinstallMagiskApp: model.reinstallMagiskApp()
+            case .reinstallMagiskApp: model.reinstallRootApp()
             }
         }
     }
@@ -363,7 +363,7 @@ struct JitStartQuestionTests {
     /// the person, saved as a start leaves it, in a release that carries root.
     private func rootRig(_ answer: RootAnswer) throws -> Rig {
         let rig = try rig()
-        rig.model.rootAvailable = true
+        rig.model.availableRootProviders = [.magisk]
         rig.model.rootSafeModeAvailable = true
         rig.model.guest?.root.on = true
         if var root = rig.model.guest?.root {

@@ -5,13 +5,7 @@ import SwiftUI
 
 // MARK: Root
 
-/// Root access (Magisk) for the guest: one row with a switch and a note under
-/// it, in a section of its own after Capabilities. Under the switch, a row for
-/// the Magisk app appears when the last start with root found it absent
-/// (`RootState.appAbsentKept`), with Reinstall. It is shown only while the
-/// release this copy carries has root (`AppModel.rootAvailable`), so a copy
-/// without it has no trace of the feature. The switch applies at the next
-/// start; Home is only shown while Android is stopped.
+/// Chooses the next start's root provider and offers to reinstall its manager.
 struct RootSection: View {
     @Environment(AppModel.self) private var model
 
@@ -119,15 +113,16 @@ struct RootWarningAlert: ViewModifier {
         content.alert(
             RootWords.warningTitle,
             isPresented: Binding(
-                get: { model.rootWarningShowing },
+                get: { model.pendingRootProvider != nil },
                 set: { if !$0 { model.cancelRootWarning() } }
-            )
-        ) {
-            Button("Turn On") { model.confirmRoot() }
+            ),
+            presenting: model.pendingRootProvider
+        ) { provider in
+            Button("Turn On") { model.confirmRoot(provider) }
                 .accessibilityIdentifier("home-root-warning-turn-on")
             Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(RootWords.warningBody(for: model.displayedRootProvider).keepingTogether)
+        } message: { provider in
+            Text(RootWords.warningBody(for: provider).keepingTogether)
         }
     }
 }

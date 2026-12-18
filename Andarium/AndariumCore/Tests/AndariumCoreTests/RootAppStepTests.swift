@@ -443,6 +443,16 @@ struct RootAppStepTests {
         #expect(done == 0)
     }
 
+    @Test func cancellationDuringTheScreenUpdatePreventsTheInstall() async {
+        let installed = RootCounter()
+        let outcome = await RootAppStep.run(
+            shell: shell(""), release: release, state: rooted,
+            installing: { withUnsafeCurrentTask { $0?.cancel() } },
+            install: { await installed.bump() }, sleep: noWait)
+        #expect(outcome.isFailure)
+        #expect(await installed.value == 0)
+    }
+
     @Test func theBoundIsFortyFiveSeconds() {
         #expect(RootAppStep.limit == .seconds(45))
     }

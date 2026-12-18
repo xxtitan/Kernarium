@@ -30,6 +30,42 @@ final class RootUITests: XCTestCase {
     }
 
     @MainActor
+    func testSwitchingProvidersConfirmsTheNamedManagerAndOffIsImmediate() {
+        let app = launch("home-root-ksu")
+        let menu = app.descendants(matching: .any)["home-root-menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 20))
+        XCTAssertEqual(menu.label, "Root access")
+        XCTAssertEqual(menu.value as? String, "KernelSU")
+        func choose(_ title: String) {
+            menu.tap()
+            let item = app.buttons[title].firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 5), "no \(title) choice")
+            item.tap()
+        }
+        choose("Magisk")
+        let alert = app.alerts["Turn on root access?"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Magisk'")).firstMatch.exists)
+        alert.buttons["Cancel"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(menu.value as? String, "KernelSU")
+        choose("Magisk")
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        alert.buttons["Turn On"].firstMatch.tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(menu.value as? String, "Magisk")
+        choose("KernelSU")
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS 'KernelSU'")).firstMatch.exists)
+        alert.buttons["Turn On"].firstMatch.tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(menu.value as? String, "KernelSU")
+        choose("Off")
+        XCTAssertFalse(alert.exists)
+        XCTAssertEqual(menu.value as? String, "Off")
+    }
+
+    @MainActor
     func testAReleaseWithoutRootHasNoRootSection() {
         let app = launch("home")
         XCTAssertTrue(app.staticTexts["Virtual machine"].waitForExistence(timeout: 20))
@@ -203,10 +239,12 @@ final class RootUITests: XCTestCase {
 
     @MainActor
     func testAReleaseWithoutTheSafeStartOffersNoButtonForIt() {
-        for screen in ["home-root-notice-stopped", "home-root-notice-paused"] {
+        for (screen, action) in [
+            ("home-root-notice-stopped", "Start without root"),
+            ("home-root-notice-paused", "Try with root again"),
+        ] {
             let app = launch(screen)
-            XCTAssertTrue(app.buttons["Start without root"].firstMatch.waitForExistence(timeout: 20)
-                || app.buttons["Try with root again"].firstMatch.waitForExistence(timeout: 20), "\(screen): no card")
+            XCTAssertTrue(app.buttons[action].firstMatch.waitForExistence(timeout: 20), "\(screen): no card")
             XCTAssertFalse(app.buttons["Start in safe mode"].exists, "\(screen) offers a start the release cannot make")
             app.terminate()
         }
