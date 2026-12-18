@@ -595,55 +595,6 @@ struct LegacyApkInstallAlertTests {
         return top as? UIAlertController
     }
 
-    /// The view an accessibility user finds by `label`: what VoiceOver reads and activates.
-    private func control(labelled label: String, in view: UIView) -> UIView? {
-        if view.accessibilityLabel == label, view.isAccessibilityElement || view is UIControl { return view }
-        for sub in view.subviews { if let found = control(labelled: label, in: sub) { return found } }
-        return nil
-    }
-
-    /// What VoiceOver's double tap does to `element`: the element is asked to activate, and a control
-    /// that declines it is tapped. Whether it took the activation is the result: an element that is
-    /// no control and declines it has not been activated, whatever it did. Before iOS 27 the label is
-    /// on the text inside a button, and the views around it up to the alert answer in its place.
-    private func activate(_ element: UIView) -> Bool {
-        var candidate: UIView? = element
-        while let view = candidate {
-            if view.accessibilityActivate() { return true }
-            if let control = view as? UIControl {
-                control.sendActions(for: .touchUpInside)
-                return true
-            }
-            guard #unavailable(iOS 27.0) else { return false }
-            candidate = view.superview
-        }
-        return false
-    }
-
-    /// The double tap on the alert's button `title`: the element is asked to activate. Before iOS 27
-    /// UIKit's view for an alert's button declines that and does nothing, and VoiceOver then taps the
-    /// button where it is; a hosted test has no finger, so the button's action runs, as the tap
-    /// makes UIKit run it.
-    private func activate(_ element: UIView, titled title: String, on alert: UIAlertController) -> Bool {
-        if activate(element) { return true }
-        guard #unavailable(iOS 27.0) else { return false }
-        guard let action = alert.actions.first(where: { $0.title == title }),
-              let handler = action.value(forKey: "handler") as AnyObject? else { return false }
-        unsafeBitCast(handler, to: (@convention(block) (UIAlertAction) -> Void).self)(action)
-        return true
-    }
-
-    /// The views from `element` up to the window, as a failure names them.
-    private func chain(_ element: UIView) -> String {
-        var parts: [String] = []
-        var candidate: UIView? = element
-        while let view = candidate {
-            parts.append("\(type(of: view))(label \(view.accessibilityLabel ?? "nil"), element \(view.isAccessibilityElement), control \(view is UIControl))")
-            candidate = view.superview
-        }
-        return parts.joined(separator: " < ")
-    }
-
     /// Raises the question for a file Android refuses for its version, with the real screens up.
     private func raise(
         _ model: AppModel, _ driver: StubDriver, over controller: AndariumHostingController<some View>
@@ -688,8 +639,8 @@ struct LegacyApkInstallAlertTests {
             #expect(shown.preferredAction?.title == "Cancel")
         }
         // VoiceOver finds both buttons by name.
-        #expect(control(labelled: "Cancel", in: shown.view) != nil)
-        #expect(control(labelled: "Install anyway", in: shown.view) != nil)
+        #expect(ScreenTree.control(labelled: "Cancel", in: shown.view) != nil)
+        #expect(ScreenTree.control(labelled: "Install anyway", in: shown.view) != nil)
         // The alert alone has not answered.
         #expect(model.legacyInstallQuestion != nil && driver.installAttempts == [false])
         model.answerLegacyInstall(installAnyway: false)
@@ -709,9 +660,7 @@ struct LegacyApkInstallAlertTests {
             let (shown, url) = try await raise(model, driver, over: controller)
             defer { try? FileManager.default.removeItem(at: url) }
             let title = installAnyway ? "Install anyway" : "Cancel"
-            let button = try #require(control(labelled: title, in: shown.view), "\(title) is not on the alert")
-            // What VoiceOver does with a double tap; a control that declines it is tapped.
-            try #require(activate(button, titled: title, on: shown), "\(title) takes no activation: \(chain(button))")
+            try #require(await ScreenTree.tap(title, on: shown), "\(title) takes no activation")
             try #require(await eventually { model.legacyInstallQuestion == nil }, "\(title) answered nothing")
             if installAnyway {
                 try #require(await eventually { model.busy?.result != nil })
@@ -779,9 +728,7 @@ struct LegacyApkInstallAlertTests {
         try #require(await eventually { alert(over: controller)?.title == LegacyInstallWords.title }, "the question never presented")
         let shown = try #require(alert(over: controller))
         // The alert is on screen before its buttons are built.
-        try #require(await eventually { control(labelled: "Cancel", in: shown.view) != nil }, "no Cancel on the alert")
-        let cancel = try #require(control(labelled: "Cancel", in: shown.view))
-        try #require(activate(cancel, titled: "Cancel", on: shown), "Cancel takes no activation: \(chain(cancel))")
+        try #require(await ScreenTree.tap("Cancel", on: shown), "Cancel takes no activation")
         try #require(await eventually { alert(over: controller) == nil && model.busy == nil })
         #expect(driver.installAttempts == [false])
     }

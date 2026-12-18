@@ -81,30 +81,6 @@ final class ProfilesPresentationTests {
         }
     }
 
-    private func control(labelled label: String, in view: UIView) -> UIView? {
-        if view.accessibilityLabel == label, view.isAccessibilityElement || view is UIControl { return view }
-        for sub in view.subviews { if let found = control(labelled: label, in: sub) { return found } }
-        return nil
-    }
-
-    /// The person's tap on the button `named` of `alert`.
-    private func tap(_ alert: UIAlertController, _ named: String) async -> Bool {
-        guard let action = alert.actions.first(where: { $0.title == named }),
-              await eventually(seconds: 3, { control(labelled: named, in: alert.view) != nil }) else { return false }
-        var candidate = control(labelled: named, in: alert.view)
-        while let view = candidate {
-            if view.accessibilityActivate() { return true }
-            guard #unavailable(iOS 27.0) else { return false }
-            candidate = view.superview
-        }
-        guard let handler = action.value(forKey: "handler") as AnyObject? else { return false }
-        unsafeBitCast(handler, to: (@convention(block) (UIAlertAction) -> Void).self)(action)
-        // A real tap takes the alert away too.
-        try? await Task.sleep(for: .milliseconds(100))
-        if alert.presentingViewController != nil, !alert.isBeingDismissed { alert.dismiss(animated: true) }
-        return true
-    }
-
     /// The question the person starts in the sheet, and the wait for it to show.
     private func ask(
         _ question: Question, in home: ProfilesTestHome, over controller: UIViewController
@@ -192,7 +168,7 @@ final class ProfilesPresentationTests {
 
         // Answered, what the sheet asked is on screen again.
         let notice = try #require(alert(controller))
-        #expect(await tap(notice, "OK"))
+        #expect(await ScreenTree.tap("OK", on: notice))
         #expect(await eventually { model.alert == nil })
         #expect(await eventually(seconds: 10) { isShown(question, over: controller, switcher: switcher) },
             "\(question) does not come back: \(presented(controller)), set: \(isSet(question, switcher))")
@@ -202,7 +178,7 @@ final class ProfilesPresentationTests {
         case .name:
             switcher.cancelCreate()
         case .delete, .choice, .failure:
-            if let up = alert(controller) { _ = await tap(up, question == .delete ? "Cancel" : "OK") }
+            if let up = alert(controller) { _ = await ScreenTree.tap(question == .delete ? "Cancel" : "OK", on: up) }
         }
         #expect(await eventually { !isSet(question, switcher) })
         #expect(await eventually { presented(controller).isEmpty }, "left up: \(presented(controller))")

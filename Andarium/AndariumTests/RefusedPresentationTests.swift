@@ -50,7 +50,9 @@ struct RefusedPresentationTests {
         }
     }
 
-    private func onScreen(_ phase: Phase = .running(.normal), _ body: (Rig) async throws -> Void) async throws {
+    private func onScreen(
+        _ phase: Phase = .running(.normal), keysOpen: Bool = false, _ body: (Rig) async throws -> Void
+    ) async throws {
         let system = SystemInfo(
             version: "17", release: "r2", kernel: "Linux 6.18", architecture: "arm64, 4 KiB pages", appVersion: "1")
         let model = AppModel(
@@ -58,6 +60,7 @@ struct RefusedPresentationTests {
         model.launchApplied = true
         model.driver = StubDriver(plan: .normal)
         model.phase = phase
+        model.session.sideKeysOpen = keysOpen
         let lease = try await HostWindow.take()
         defer { lease.give() }
         let controller = AndariumHostingController(
@@ -80,32 +83,10 @@ struct RefusedPresentationTests {
         return condition()
     }
 
-    private func control(labelled label: String, in view: UIView) -> UIView? {
-        if view.accessibilityLabel == label, view.isAccessibilityElement || view is UIControl { return view }
-        for sub in view.subviews { if let found = control(labelled: label, in: sub) { return found } }
-        return nil
-    }
-
-    /// The person's tap on the alert's OK or Cancel, or on the button
-    /// `named`: the button's own action, the only thing besides the guest that
-    /// puts an alert away.
     private func tap(_ alert: UIAlertController, _ named: String? = nil) async -> Bool {
         let wanted = named.map { [$0] } ?? ["OK", "Cancel"]
-        guard let action = alert.actions.first(where: { wanted.contains($0.title ?? "") }),
-              let title = action.title,
-              await eventually(seconds: 3, { control(labelled: title, in: alert.view) != nil }) else { return false }
-        var candidate = control(labelled: title, in: alert.view)
-        while let view = candidate {
-            if view.accessibilityActivate() { return true }
-            guard #unavailable(iOS 27.0) else { return false }
-            candidate = view.superview
-        }
-        guard let handler = action.value(forKey: "handler") as AnyObject? else { return false }
-        unsafeBitCast(handler, to: (@convention(block) (UIAlertAction) -> Void).self)(action)
-        // A real tap takes the alert away too.
-        try? await Task.sleep(for: .milliseconds(100))
-        if alert.presentingViewController != nil, !alert.isBeingDismissed { alert.dismiss(animated: true) }
-        return true
+        guard let title = alert.actions.compactMap(\.title).first(where: wanted.contains) else { return false }
+        return await ScreenTree.tap(title, on: alert)
     }
 
     /// The person answers every alert that comes, and closes a share sheet,
@@ -250,7 +231,9 @@ struct RefusedPresentationTests {
     /// and the draft stays until the person lets it go.
     @Test(arguments: Place.allCases)
     func anAlertWaitsForASendFeedbackDraft(from place: Place) async throws {
-        try await onScreen(place == .boot ? .booting(.normal) : place == .home ? .home : .running(.normal)) { rig in
+        let phase: Phase = place == .boot ? .booting(.normal) : place == .home ? .home : .running(.normal)
+        // Settings is reached from the open keys, after the closed keys' tip has gone.
+        try await onScreen(phase, keysOpen: place == .settings) { rig in
             var draft: SendFeedbackModel?
             rig.model.feedbackServices.canSendMail = { true }
             rig.model.feedbackServices.previewPrepare = { draft = $0 }

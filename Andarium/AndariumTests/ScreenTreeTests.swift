@@ -10,6 +10,27 @@ import UIKit
 struct ScreenTreeTests {
     private static let words = "No Google apps"
 
+    @Test func anUnavailableAlertActionCannotAnswerTheQuestion() async throws {
+        let lease = try await HostWindow.take()
+        defer { lease.give() }
+        let host = UIViewController()
+        lease.window.rootViewController = host
+        let alert = UIAlertController(title: "Question", message: nil, preferredStyle: .alert)
+        var answered = false
+        let action = UIAlertAction(title: "Continue", style: .default) { _ in answered = true }
+        action.isEnabled = false
+        alert.addAction(action)
+        host.present(alert, animated: false)
+        let button = await ScreenTree.eventually { ScreenTree.control(labelled: "Continue", in: alert.view) }
+        let disabled = try #require(button)
+        #expect(!ScreenTree.activate(disabled, over: alert))
+        #expect(!answered && host.presentedViewController === alert)
+        alert.dismiss(animated: false)
+        action.isEnabled = true
+        #expect(!ScreenTree.activate(disabled, over: alert))
+        #expect(!answered)
+    }
+
     /// A button's trait and `words` on an image view, an accessibility element or not, on a screen of its own.
     private func screen(element: Bool) -> (root: UIView, image: UIImageView) {
         let root = UIView()

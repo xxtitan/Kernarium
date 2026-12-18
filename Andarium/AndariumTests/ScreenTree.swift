@@ -72,19 +72,28 @@ enum ScreenTree {
         nodes(in: node).first { $0.accessibilityLabel == label && ($0.isAccessibilityElement || $0 is UIControl) }
     }
 
-    /// The double tap on `node`. Before iOS 27 UIKit's view for an alert's or a dialog's button declines the
-    /// activation and VoiceOver then taps the button where it is; a hosted test has no finger, so the button's
-    /// action runs once the alert has gone, as a tap makes UIKit run it.
+    /// UIKit can expose an alert button that declines accessibility activation. A hosted test
+    /// has no touch input. For a visible, enabled action, send its answer after dismissal.
     static func activate(_ node: NSObject, over top: UIViewController) -> Bool {
-        if node.accessibilityActivate() { return true }
-        guard #unavailable(iOS 27.0), let alert = top as? UIAlertController,
-            let title = node.accessibilityLabel,
-            let action = alert.actions.first(where: { $0.title == title }),
-            let handler = action.value(forKey: "handler") as AnyObject? else { return false }
+        guard let alert = top as? UIAlertController else { return node.accessibilityActivate() }
+        guard alert.viewIfLoaded?.window != nil,
+            !alert.isBeingDismissed, let title = node.accessibilityLabel,
+            let action = alert.actions.first(where: { $0.title == title && $0.isEnabled }),
+            let button = control(labelled: title, in: alert.view)
+        else { return false }
+        if button.accessibilityActivate() { return true }
+        guard let handler = action.value(forKey: "handler") as AnyObject? else { return false }
         alert.dismiss(animated: false) {
             unsafeBitCast(handler, to: (@convention(block) (UIAlertAction) -> Void).self)(action)
         }
         return true
+    }
+
+    static func tap(_ title: String, on alert: UIAlertController) async -> Bool {
+        guard let button = await eventually({
+            alert.isBeingPresented ? nil : control(labelled: title, in: alert.view)
+        }) else { return false }
+        return activate(button, over: alert)
     }
 
     /// The custom action `name` of a card's element. A card's words and its button are one element: from iOS 27
