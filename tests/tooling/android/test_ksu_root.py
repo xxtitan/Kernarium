@@ -18,6 +18,7 @@ import io
 import json
 import os
 import re
+import runpy
 import shutil
 import stat
 import subprocess
@@ -25,22 +26,26 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 
 
 def configure(source_root: Path) -> None:
-    global ROOT, contract_checks, ksu_image, magisk_fixture, magisk_image, release_inputs
+    global ROOT, contract_checks, kernel_series, ksu_image, magisk_fixture, magisk_image, release_inputs
     ROOT = source_root.resolve()
     for path in (
         ROOT / "tests/tooling/android",
         ROOT / "kernel/common/artifacts",
+        ROOT / "kernel/common/tooling",
         ROOT / "android/lineage-24/tools",
     ):
         if str(path) not in sys.path:
             sys.path.insert(0, str(path))
     import contract_checks as cc  # noqa: PLC0415
+    import kernel_series as ks  # noqa: PLC0415
     import ksu_image as ki  # noqa: PLC0415
     import magisk_fixture as mf  # noqa: PLC0415
     import magisk_image as mi  # noqa: PLC0415
@@ -48,6 +53,7 @@ def configure(source_root: Path) -> None:
 
     mf.configure(ROOT)
     contract_checks = cc
+    kernel_series = ks
     ksu_image = ki
     magisk_fixture = mf
     magisk_image = mi
@@ -59,6 +65,9 @@ configure(ROOT)
 RELEASE_ID = "20261201-los24-r99"
 FAMILY = "lineage-24-mainline-6.18-4k"
 DIRECTORY = f"lineage24-mainline6.18-4k-{RELEASE_ID}"
+MANAGER_PACKAGE = "org.example.ksu_manager"
+MANAGER_CERTIFICATE = b"synthetic manager certificate"
+MANAGER_CERTIFICATE_SHA256 = hashlib.sha256(MANAGER_CERTIFICATE).hexdigest()
 
 
 def run_py(script: Path, *arguments: object, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
@@ -218,10 +227,13 @@ class SyntheticKsuFixture:
         self.pin_path = self.repo / "android/lineage-24/metadata/kernelsu.env"
         self.pin_path.write_text(
             "# SPDX-License-Identifier: GPL-2.0-or-later\n"
-            "LINEAGE24_KERNELSU_SCHEMA=1\n"
+            "LINEAGE24_KERNELSU_SCHEMA=2\n"
             "LINEAGE24_KERNELSU_NAME='KernelSU'\n"
             "LINEAGE24_KERNELSU_VERSION='v3.3.1'\n"
             "LINEAGE24_KERNELSU_VERSION_CODE=32680\n"
+            f"LINEAGE24_KERNELSU_PACKAGE_NAME='{MANAGER_PACKAGE}'\n"
+            f"LINEAGE24_KERNELSU_CERTIFICATE_SHA256='{MANAGER_CERTIFICATE_SHA256}'\n"
+            f"LINEAGE24_KERNELSU_CERTIFICATE_SIZE={len(MANAGER_CERTIFICATE)}\n"
             f"LINEAGE24_KERNELSU_APK_SHA256='{hashlib.sha256(self.apk_path.read_bytes()).hexdigest()}'\n"
             f"LINEAGE24_KERNELSU_APK_SIZE={self.apk_path.stat().st_size}\n"
             "LINEAGE24_META_OVERLAYFS_NAME='meta-overlayfs'\n"
@@ -255,12 +267,40 @@ class PinTests(unittest.TestCase):
         self.assertEqual(pin.kernelsu_version, "v3.3.2")
         self.assertEqual(pin.kernelsu_version_code, 32767)
 
+    def test_tracked_manager_identity_matches_the_android_driver(self) -> None:
+        pin = ksu_image.read_pin(self.path, ValueError)
+        line = kernel_series.load_line(ROOT / "kernel/mainline-6.18/patches/metadata.env")
+        makefile = "drivers/kernelsu/Makefile"
+        with tempfile.TemporaryDirectory() as work:
+            for series in kernel_series.check(line):
+                for patch in series.patches:
+                    if makefile.encode() in patch.read_bytes():
+                        subprocess.run(
+                            ["git", "apply", f"--include={makefile}", str(patch)], cwd=work, check=True, timeout=30
+                        )
+            # Ask make for the compiler flags of the replayed driver, including any later changes.
+            flags = subprocess.run(
+                ["make", "-s", "-f", "-", "identity"],
+                input=f"include {makefile}\nidentity:\n\t@printf '%s\\n' $(filter -D%,$(ccflags-y))\n",
+                cwd=work,
+                text=True,
+                stdout=subprocess.PIPE,
+                check=True,
+                timeout=30,
+            ).stdout.splitlines()
+        defines = dict(flag.removeprefix("-D").split("=", 1) for flag in flags if flag.startswith("-D") and "=" in flag)
+        self.assertEqual(int(defines["KSU_VERSION"], 0), pin.kernelsu_version_code)
+        self.assertEqual(defines["KSU_PACKAGE_NAME"], f'"{pin.kernelsu_package_name}"')
+        self.assertEqual(defines["EXPECTED_HASH"], f'"{pin.kernelsu_certificate_sha256}"')
+        self.assertEqual(int(defines["EXPECTED_SIZE"], 0), pin.kernelsu_certificate_size)
+
     def test_ksu_files_are_excluded_from_android_release_input_trees(self) -> None:
         rows = release_inputs.read_rows(ROOT / release_inputs.LIST_RELATIVE)
         kinds = {path: kind for kind, path, _ in rows}
         for relative in (
             "android/lineage-24/metadata/kernelsu.env",
             "android/lineage-24/tools/ksu-boot.py",
+            "android/lineage-24/tools/ksu-manager.py",
             "android/lineage-24/tools/ksu_image.py",
             "android/lineage-24/tools/verify-ksu-boot.py",
         ):
@@ -269,10 +309,13 @@ class PinTests(unittest.TestCase):
     def test_malformed_pin_is_refused(self) -> None:
         base = self.path.read_text(encoding="utf-8")
         for label, edit in (
-            ("schema", lambda t: t.replace("SCHEMA=1", "SCHEMA=2")),
+            ("schema", lambda t: t.replace("SCHEMA=2", "SCHEMA=1")),
             ("name", lambda t: t.replace("'KernelSU'", "'Other'")),
             ("version", lambda t: t.replace("LINEAGE24_KERNELSU_VERSION='v", "LINEAGE24_KERNELSU_VERSION='")),
-            ("digest", lambda t: re.sub(r"[0-9a-f]{64}", "abc", t, count=1)),
+            ("package", lambda t: t.replace("KERNELSU_PACKAGE_NAME='", "KERNELSU_PACKAGE_NAME='x..")),
+            ("certificate", lambda t: t.replace("KERNELSU_CERTIFICATE_SHA256='", "KERNELSU_CERTIFICATE_SHA256='z")),
+            ("certificate size", lambda t: re.sub(r"CERTIFICATE_SIZE=[0-9]+", "CERTIFICATE_SIZE=1025", t)),
+            ("digest", lambda t: t.replace("KERNELSU_APK_SHA256='", "KERNELSU_APK_SHA256='z")),
             ("zero size", lambda t: re.sub(r"APK_SIZE=[0-9]+", "APK_SIZE=0", t)),
         ):
             with self.subTest(label), tempfile.TemporaryDirectory() as scratch:
@@ -280,6 +323,85 @@ class PinTests(unittest.TestCase):
                 broken.write_text(edit(base), encoding="utf-8")
                 with self.assertRaises(ValueError):
                     ksu_image.read_pin(broken, ValueError)
+
+
+class ManagerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.manager = runpy.run_path(str(ROOT / "android/lineage-24/tools/ksu-manager.py"))
+
+    def test_initialization_is_single_use_and_the_key_is_bound_to_the_distribution(self) -> None:
+        initialize = self.manager["initialize"]
+        check = self.manager["check_identity"]
+        pin = ksu_image.read_pin(ksu_image.PIN_PATH, ValueError)
+        with tempfile.TemporaryDirectory() as work, mock.patch.dict(
+            initialize.__globals__, keytool=mock.Mock(return_value=MANAGER_CERTIFICATE)
+        ), mock.patch("sys.stdout", new_callable=io.StringIO):
+            directory = Path(work) / "identity"
+            initialize(directory)
+            package = (directory / "package-name").read_text().strip()
+            self.assertRegex(package, r"^app\.hlm\.[a-z]{10}$")
+            self.assertEqual(directory.stat().st_mode & 0o077, 0)
+            with self.assertRaises(FileExistsError):
+                initialize(directory)
+            self.assertEqual((directory / "package-name").read_text().strip(), package)
+            (directory / "package-name").write_text(pin.kernelsu_package_name)
+            with self.assertRaisesRegex(SystemExit, "certificate"):
+                check(directory, pin)
+
+    def test_manager_defaults_preserve_module_checks_and_user_preferences(self) -> None:
+        old = self.manager["UPSTREAM_PACKAGE"]
+        new = "app.hlm.abcdefghij"
+        read = (
+            'const-string v2, "check_update"\n'
+            "    invoke-interface {v0, v2, v3}, Landroid/content/SharedPreferences;"
+            "->getBoolean(Ljava/lang/String;Z)Z\n"
+            "    move-result v2\n"
+        )
+        module = read.replace('"check_update"', '"check_module_update"')
+        write = 'const-string v2, "check_update"\n    invoke-interface {v0, v2, v3}, Landroid/content/SharedPreferences$Editor;'
+        with tempfile.TemporaryDirectory() as work:
+            source = Path(work) / "smali/Settings.smali"
+            source.parent.mkdir()
+            source.write_text(
+                f'"{old}.fileprovider"\n" uninstall --package-name {old}"\n' + read * 2 + module + write,
+                encoding="utf-8",
+            )
+            self.manager["configure_manager"](Path(work), new)
+            result = source.read_text(encoding="utf-8")
+            self.assertIn(f'"{new}.fileprovider"', result)
+            self.assertIn(f'" uninstall --package-name {new}"', result)
+            self.assertEqual(result.count("const/4 v3, 0x0"), 2)
+            self.assertEqual(result.count("move-result v2\n    const/4 v3, 0x1"), 2)
+            self.assertIn(module + write, result)
+
+    def test_repack_preserves_class_names_and_case_distinct_resources(self) -> None:
+        old = self.manager["UPSTREAM_PACKAGE"]
+        new = "app.hlm.abcdefghij"
+        suffixes = ("", ".fileprovider", ".androidx-startup", ".webui")
+
+        def manifest(package: str) -> bytes:
+            values = [package + suffix for suffix in suffixes] + [old + ".ui.MainActivity", ""]
+            return "\0".join(values).encode("utf-16le")
+
+        with tempfile.TemporaryDirectory() as work:
+            source, output = Path(work) / "input.apk", Path(work) / "out.apk"
+            with zipfile.ZipFile(source, "x") as archive:
+                archive.writestr("AndroidManifest.xml", manifest(old))
+                archive.writestr("classes.dex", b"original")
+                archive.writestr("assets/dexopt/baseline.prof", b"old profile")
+                archive.writestr("resources.arsc", (old + "\0").encode("utf-16le"))
+                archive.writestr("res/Xy.xml", b"first")
+                archive.writestr("res/xY.xml", b"second")
+                archive.writestr(ksu_image.KSUD_MEMBER, f"{old}/{old}.ui.MainActivity".encode())
+            self.manager["assemble"](source, b"rebuilt", new, output)
+            with zipfile.ZipFile(output) as archive:
+                self.assertEqual(archive.read("AndroidManifest.xml"), manifest(new))
+                self.assertEqual(archive.read("classes.dex"), b"rebuilt")
+                self.assertNotIn("assets/dexopt/baseline.prof", archive.namelist())
+                self.assertEqual(archive.read("resources.arsc"), (new + "\0").encode("utf-16le"))
+                self.assertEqual(archive.read("res/Xy.xml"), b"first")
+                self.assertEqual(archive.read("res/xY.xml"), b"second")
+                self.assertEqual(archive.read(ksu_image.KSUD_MEMBER), f"{new}/{old}.ui.MainActivity".encode())
 
 
 class HostBootstrapStubs:
@@ -464,7 +586,7 @@ raise SystemExit(2)
                 encoding="utf-8",
             )
             wrapper.chmod(0o755)
-        for host_tool in ("tar", "unzip", "cp", "mkdir", "rm", "mv", "chmod", "stat", "cut", "grep", "basename"):
+        for host_tool in ("tar", "unzip", "cp", "mkdir", "rm", "mv", "ln", "chmod", "stat", "cut", "grep", "basename"):
             found = shutil.which(host_tool)
             if found:
                 (self.bin_dir / host_tool).symlink_to(found)
@@ -567,6 +689,27 @@ class BootstrapTests(unittest.TestCase):
             # A second invocation while /data/adb/modules is already mounted is a clean no-op.
             second = self.run_bootstrap(root, stubs)
             self.assertEqual(second.returncode, 0, second.stderr)
+
+    def test_new_manager_seed_refreshes_an_already_mounted_environment(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            fx = SyntheticKsuFixture(root)
+            stubs = HostBootstrapStubs(root)
+            self.assertEqual(self.run_bootstrap(root, stubs).returncode, 0)
+            adb = root / "data/adb"
+            (adb / "ksud").write_bytes(b"old manager daemon")
+            (adb / "ksu/lib/libadbroot.so").write_bytes(b"old manager library")
+            (adb / "modules/local").mkdir()
+
+            pin = ksu_image.read_pin(fx.pin_path, ValueError)
+            payloads = ksu_image.read_pinned_inputs(fx.inputs, pin, ValueError)
+            (root / "dev/.ksu_seed.tar").write_bytes(ksu_image.build_seed_tar(payloads, ValueError))
+            result = self.run_bootstrap(root, stubs)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((adb / "ksud").read_bytes(), fx.ksud_bytes)
+            self.assertTrue((adb / "ksu/bin/ksud").samefile(adb / "ksud"))
+            self.assertEqual((adb / "ksu/lib/libadbroot.so").read_bytes(), fx.adbroot_bytes)
+            self.assertTrue((adb / "modules/local").is_dir())
 
     def test_pending_module_updates_are_applied_before_the_bind_mounts(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
@@ -808,28 +951,82 @@ class BootstrapTests(unittest.TestCase):
 
 
 class BuildAndVerifyTests(unittest.TestCase):
+    def build_artifact(self, fx: SyntheticKsuFixture) -> Path:
+        out = fx.root / "ksu-artifact"
+        built = run_py(
+            ROOT / "android/lineage-24/tools/ksu-boot.py",
+            "build",
+            "--release",
+            fx.release,
+            "--ksu-inputs",
+            fx.inputs,
+            "--output",
+            out,
+            "--pin",
+            fx.pin_path,
+            "--repo",
+            fx.repo,
+        )
+        self.assertEqual(built.returncode, 0, built.stderr)
+        return out
+
+    def test_manager_identity_is_required_and_bound_to_the_pin(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            fx = SyntheticKsuFixture(Path(scratch))
+            out = self.build_artifact(fx)
+            pin = ksu_image.read_pin(fx.pin_path, ValueError)
+            _, manifest, _ = ksu_image.check_ksu_directory(out, ValueError, pin=pin)
+            self.assertEqual(manifest["schema_version"], 2)
+            manager = manifest["kernelsu"]
+            self.assertEqual(manager["package_name"], MANAGER_PACKAGE)
+            self.assertEqual(manager["certificate_sha256"], MANAGER_CERTIFICATE_SHA256)
+
+            for field, invalid in (
+                ("package_name", ("single", "x..y", "x.1y", "x.y;true", "x." + "z" * 253, "com.topjohnwu.magisk", 1)),
+                ("certificate_sha256", ("A" * 64, "1" * 63, None)),
+            ):
+                for value in invalid:
+                    with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                        ksu_image.validate_manifest({**manifest, "kernelsu": {**manager, field: value}}, ValueError)
+            for field, other in (("package_name", "org.example.other"), ("certificate_sha256", "1" * 64)):
+                with self.subTest(field=field):
+                    missing = manager.copy()
+                    del missing[field]
+                    with self.assertRaises(ValueError):
+                        ksu_image.validate_manifest({**manifest, "kernelsu": missing}, ValueError)
+                    changed = {**manifest, "kernelsu": {**manager, field: other}}
+                    (out / "manifest.json").write_text(json.dumps(changed), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "manager identity"):
+                        ksu_image.check_ksu_directory(out, ValueError, pin=pin)
+
+    def test_legacy_manager_is_bound_to_its_original_schema(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            fx = SyntheticKsuFixture(Path(scratch))
+            out = self.build_artifact(fx)
+            manifest_path = out / "manifest.json"
+            manifest = json.loads(manifest_path.read_bytes())
+            manifest["schema_version"] = 1
+            with self.assertRaises(ValueError):
+                ksu_image.validate_manifest(manifest, ValueError)
+            del manifest["kernelsu"]["package_name"], manifest["kernelsu"]["certificate_sha256"]
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            descriptor = fx.root / "accepted-ksu.env"
+            descriptor.write_text(ksu_image.render_accepted(manifest_path.read_bytes(), manifest), encoding="utf-8")
+            accepted = ksu_image.read_accepted(descriptor, ValueError)
+            ksu_image.check_ksu_directory(out, ValueError, accepted=accepted)
+            with self.assertRaisesRegex(ValueError, "manager identity"):
+                ksu_image.check_ksu_directory(out, ValueError, pin=ksu_image.read_pin(fx.pin_path, ValueError))
+            accepted["LINEAGE24_ACCEPTED_KSU_SCHEMA"] = "2"
+            with self.assertRaisesRegex(ValueError, "schema"):
+                ksu_image.check_ksu_directory(out, ValueError, accepted=accepted)
+
     def test_build_preserves_stock_init_and_verifies_across_stock_compressions(self) -> None:
         builder = ROOT / "android/lineage-24/tools/ksu-boot.py"
         verifier = ROOT / "android/lineage-24/tools/verify-ksu-boot.py"
         for compression in ("raw", "lz4", "gzip"):
             with self.subTest(compression=compression), tempfile.TemporaryDirectory() as scratch:
                 fx = SyntheticKsuFixture(Path(scratch), compression=compression)
-                out = fx.root / "ksu-out"
-                built = run_py(
-                    builder,
-                    "build",
-                    "--release",
-                    fx.release,
-                    "--ksu-inputs",
-                    fx.inputs,
-                    "--output",
-                    out,
-                    "--pin",
-                    fx.pin_path,
-                    "--repo",
-                    fx.repo,
-                )
-                self.assertEqual(built.returncode, 0, built.stderr)
+                out = self.build_artifact(fx)
 
                 patched = (out / "init_boot-ksu.img").read_bytes()
                 _, ramdisk = magisk_image.boot_ramdisk(patched, "patched", ValueError)
@@ -889,35 +1086,31 @@ class BuildAndVerifyTests(unittest.TestCase):
                 self.assertTrue((installed_root / DIRECTORY / "init_boot-ksu.img").is_file())
 
     def test_staging_and_tampering_refusals(self) -> None:
-        builder = ROOT / "android/lineage-24/tools/ksu-boot.py"
         stager = ROOT / "Andarium/scripts/stage-system-image.py"
         verifier = ROOT / "android/lineage-24/tools/verify-ksu-boot.py"
         with tempfile.TemporaryDirectory() as scratch:
             fx = SyntheticKsuFixture(Path(scratch))
-            artifact = fx.root / "ksu-artifact"
-            self.assertEqual(
-                run_py(
-                    builder,
-                    "build",
-                    "--release",
-                    fx.release,
-                    "--ksu-inputs",
-                    fx.inputs,
-                    "--output",
-                    artifact,
-                    "--pin",
-                    fx.pin_path,
-                    "--repo",
-                    fx.repo,
-                ).returncode,
-                0,
-            )
+            artifact = self.build_artifact(fx)
 
             staged = fx.root / "staged"
             res = run_py(stager, "--release", fx.release, "--ksu-artifact", artifact, "--output", staged)
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertIn("with KernelSU root files", res.stdout)
             self.assertEqual(run_py(verifier, "--system", staged).returncode, 0)
+
+            archive = runpy.run_path(str(ROOT / "scripts/check-embedded-artifacts.py"))
+            report = archive["Report"]({})
+            descriptor = fx.root / "accepted-ksu.env"
+            manifest_bytes = (artifact / "manifest.json").read_bytes()
+            manifest = json.loads(manifest_bytes)
+            descriptor.write_text(ksu_image.render_accepted(manifest_bytes, manifest), encoding="utf-8")
+            accepted = ksu_image.read_accepted(descriptor, ValueError)
+            check_tree = archive["_check_ksu_tree"]
+            self.assertEqual(check_tree(report, staged, accepted, "staged"), manifest)
+            self.assertEqual(report.errors, [])
+            accepted["LINEAGE24_ACCEPTED_KSU_SCHEMA"] = "1"
+            self.assertIsNone(check_tree(report, staged, accepted, "staged"))
+            self.assertIn("schema", report.errors[0][1][0])
 
             # Tamper with staged init_boot-ksu.img -> verifier refuses.
             boot_img = staged / "ksu/init_boot-ksu.img"

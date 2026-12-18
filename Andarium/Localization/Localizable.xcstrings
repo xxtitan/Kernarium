@@ -11895,37 +11895,37 @@
         }
       }
     },
-    "Installs the official KernelSU app" : {
-      "comment" : "Subtitle of the boot step that installs the official KernelSU manager app.",
+    "Installs the KernelSU app" : {
+      "comment" : "Subtitle of the boot step that installs the KernelSU manager app.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "تثبيت تطبيق KernelSU الرسمي"
+            "value" : "تثبيت تطبيق KernelSU"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Instala la aplicación oficial KernelSU"
+            "value" : "Instala la aplicación de KernelSU"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "公式のKernelSUアプリをインストールします"
+            "value" : "KernelSUアプリをインストールします"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "安装官方KernelSU应用"
+            "value" : "安装KernelSU应用"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "安裝官方KernelSU應用程式"
+            "value" : "安裝KernelSU應用程式"
           }
         }
       }
@@ -12515,7 +12515,7 @@
       }
     },
     "KernelSU app" : {
-      "comment" : "Boot step and Home row title for the official KernelSU manager app.",
+      "comment" : "Boot step and Home row title for the KernelSU manager app.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -12550,7 +12550,7 @@
       }
     },
     "KernelSU app not installed" : {
-      "comment" : "Title of the alert when the official KernelSU app could not be installed.",
+      "comment" : "Title of the alert when the KernelSU app could not be installed.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -14308,7 +14308,7 @@
       }
     },
     "No app can get root until the KernelSU app is installed. Andarium tries again at the next start." : {
-      "comment" : "Message of the alert when the official KernelSU app could not be installed.",
+      "comment" : "Message of the alert when the KernelSU app could not be installed.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -20754,37 +20754,37 @@
         }
       }
     },
-    "Starts Android and installs the official KernelSU app" : {
+    "Starts Android and installs the KernelSU app" : {
       "comment" : "VoiceOver hint for the Reinstall button beside the KernelSU app row.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "يبدأ Android ويثبّت تطبيق KernelSU الرسمي"
+            "value" : "يبدأ Android ويثبّت تطبيق KernelSU"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Inicia Android e instala la aplicación oficial de KernelSU"
+            "value" : "Inicia Android e instala la aplicación de KernelSU"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Androidを起動して公式のKernelSUアプリをインストールします"
+            "value" : "Androidを起動してKernelSUアプリをインストールします"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "启动Android并安装官方KernelSU应用"
+            "value" : "启动Android并安装KernelSU应用"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "啟動Android並安裝官方KernelSU應用程式"
+            "value" : "啟動Android並安裝KernelSU應用程式"
           }
         }
       }

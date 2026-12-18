@@ -3,7 +3,7 @@
 
 An Android release can have a companion `ksu/` artifact directory built from
 its stock `init_boot` partition and the four pinned inputs declared in
-`metadata/kernelsu.env`: the official KernelSU APK, the `meta-overlayfs`
+`metadata/kernelsu.env`: the signed KernelSU manager APK, the `meta-overlayfs`
 metamodule archive, the `ReSuSFS` module archive and the `ksu_susfs` arm64
 utility. Everything here uses the Python standard library so both synthesis and
 verification run identically on macOS and Linux.
@@ -43,7 +43,7 @@ PIN_PATH = ANDROID_ROOT / "metadata/kernelsu.env"
 ACCEPTED_DESCRIPTOR = "android/lineage-24/metadata/accepted-ksu.env"
 INSTALLED_KSU = ".build/android/ksu"
 
-ARTIFACT_SCHEMA = 1
+ARTIFACT_SCHEMA = 2
 KSU_DIRECTORY = "ksu"
 MANIFEST_NAME = "manifest.json"
 MANIFEST_PATH = f"{KSU_DIRECTORY}/{MANIFEST_NAME}"
@@ -78,6 +78,7 @@ ARCHIVES_KEY = "LINEAGE24_ACCEPTED_KSU_ARCHIVES"
 ARCHIVE_STATES = ("no", "yes")
 
 VERSION_RE = re.compile(r"^v[0-9]+\.[0-9]+(\.[0-9]+)?$")
+PACKAGE_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 RELEASE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 
@@ -117,6 +118,9 @@ def ksu_susfs_filename(version: str) -> str:
 class Pin:
     kernelsu_version: str
     kernelsu_version_code: int
+    kernelsu_package_name: str
+    kernelsu_certificate_sha256: str
+    kernelsu_certificate_size: int
     kernelsu_apk_sha256: str
     kernelsu_apk_size: int
     meta_overlayfs_version: str
@@ -137,6 +141,9 @@ PIN_KEYS = {
     "LINEAGE24_KERNELSU_NAME",
     "LINEAGE24_KERNELSU_VERSION",
     "LINEAGE24_KERNELSU_VERSION_CODE",
+    "LINEAGE24_KERNELSU_PACKAGE_NAME",
+    "LINEAGE24_KERNELSU_CERTIFICATE_SHA256",
+    "LINEAGE24_KERNELSU_CERTIFICATE_SIZE",
     "LINEAGE24_KERNELSU_APK_SHA256",
     "LINEAGE24_KERNELSU_APK_SIZE",
     "LINEAGE24_META_OVERLAYFS_NAME",
@@ -166,12 +173,24 @@ def _positive_int(raw: str, label: str, error: Error) -> int:
     return value
 
 
+def _check_package_name(value: object, error: Error) -> None:
+    # The driver's sizeof(KSU_PACKAGE_NAME), including the NUL, must be below 256.
+    if not isinstance(value, str) or len(value) > 254 or PACKAGE_NAME_RE.fullmatch(value) is None:
+        raise error("the KernelSU manager package name is malformed")
+    if value == "com.topjohnwu.magisk":
+        raise error("the KernelSU manager package name conflicts with Magisk")
+
+
 def read_pin(path: Path, error: Error) -> Pin:
     values = contract_checks.parse_assignments(path, error)
     if set(values) != PIN_KEYS:
         raise error("the KernelSU pin does not have exactly its expected fields")
-    if values["LINEAGE24_KERNELSU_SCHEMA"] != "1":
-        raise error("the KernelSU pin is not schema 1")
+    if values["LINEAGE24_KERNELSU_SCHEMA"] != "2":
+        raise error("the KernelSU pin is not schema 2")
+    _check_package_name(values["LINEAGE24_KERNELSU_PACKAGE_NAME"], error)
+    certificate_size = _positive_int(values["LINEAGE24_KERNELSU_CERTIFICATE_SIZE"], "KernelSU certificate size", error)
+    if certificate_size > 1024:
+        raise error("the KernelSU manager certificate exceeds the driver's 1024-byte limit")
     for key, expected in (
         ("LINEAGE24_KERNELSU_NAME", KERNELSU_NAME),
         ("LINEAGE24_META_OVERLAYFS_NAME", META_OVERLAYFS_NAME),
@@ -189,6 +208,7 @@ def read_pin(path: Path, error: Error) -> Pin:
         if VERSION_RE.fullmatch(values[key]) is None:
             raise error(f"{key} has a malformed version: {values[key]}")
     for key in (
+        "LINEAGE24_KERNELSU_CERTIFICATE_SHA256",
         "LINEAGE24_KERNELSU_APK_SHA256",
         "LINEAGE24_META_OVERLAYFS_ZIP_SHA256",
         "LINEAGE24_RESUSFS_ZIP_SHA256",
@@ -199,6 +219,9 @@ def read_pin(path: Path, error: Error) -> Pin:
     return Pin(
         kernelsu_version=values["LINEAGE24_KERNELSU_VERSION"],
         kernelsu_version_code=_positive_int(values["LINEAGE24_KERNELSU_VERSION_CODE"], "KernelSU version code", error),
+        kernelsu_package_name=values["LINEAGE24_KERNELSU_PACKAGE_NAME"],
+        kernelsu_certificate_sha256=values["LINEAGE24_KERNELSU_CERTIFICATE_SHA256"],
+        kernelsu_certificate_size=certificate_size,
         kernelsu_apk_sha256=values["LINEAGE24_KERNELSU_APK_SHA256"],
         kernelsu_apk_size=_positive_int(values["LINEAGE24_KERNELSU_APK_SIZE"], "KernelSU APK size", error),
         meta_overlayfs_version=values["LINEAGE24_META_OVERLAYFS_VERSION"],
@@ -887,6 +910,8 @@ def build_manifest_record(
             "name": KERNELSU_NAME,
             "version_name": pin.kernelsu_version,
             "version_code": pin.kernelsu_version_code,
+            "package_name": pin.kernelsu_package_name,
+            "certificate_sha256": pin.kernelsu_certificate_sha256,
         },
         "apk": {
             "path": f"{KSU_DIRECTORY}/{apk_filename(pin.kernelsu_version)}",
@@ -962,14 +987,21 @@ def validate_manifest(value: object, error: Error) -> dict:
         "the KernelSU manifest",
         error,
     )
-    if manifest["schema_version"] != ARTIFACT_SCHEMA:
-        raise error(f"the KernelSU manifest is not schema {ARTIFACT_SCHEMA}")
+    version = manifest["schema_version"]
+    if type(version) is not int or version not in (1, ARTIFACT_SCHEMA):
+        raise error("the KernelSU manifest has an unsupported schema version")
     release_id = manifest["release_id"]
     if not isinstance(release_id, str) or RELEASE_ID_RE.fullmatch(release_id) is None:
         raise error("the KernelSU manifest's release_id is malformed")
     _expect_hex64(manifest["release_manifest_sha256"], "release_manifest_sha256", error)
 
-    ksu = _expect_keys(manifest["kernelsu"], {"name", "version_name", "version_code"}, "kernelsu", error)
+    manager_keys = {"name", "version_name", "version_code"}
+    if version == ARTIFACT_SCHEMA:
+        manager_keys.update(("package_name", "certificate_sha256"))
+    ksu = _expect_keys(manifest["kernelsu"], manager_keys, "kernelsu", error)
+    if version == ARTIFACT_SCHEMA:
+        _check_package_name(ksu["package_name"], error)
+        _expect_hex64(ksu["certificate_sha256"], "kernelsu.certificate_sha256", error)
     if ksu["name"] != KERNELSU_NAME:
         raise error(f"kernelsu.name is not {KERNELSU_NAME}")
     ksu_ver = ksu["version_name"]
@@ -1069,8 +1101,8 @@ def read_accepted(path: Path, error: Error) -> dict[str, str]:
     expected = {name for name, _ in ACCEPTED_FIELDS}
     if set(values) != expected:
         raise error(f"{path} does not have exactly {sorted(expected)}")
-    if values["LINEAGE24_ACCEPTED_KSU_SCHEMA"] != str(ARTIFACT_SCHEMA):
-        raise error(f"{path} is not schema {ARTIFACT_SCHEMA}")
+    if values["LINEAGE24_ACCEPTED_KSU_SCHEMA"] not in ("1", str(ARTIFACT_SCHEMA)):
+        raise error(f"{path} has an unsupported KernelSU schema version")
     if RELEASE_ID_RE.fullmatch(values["LINEAGE24_ACCEPTED_KSU_RELEASE_ID"]) is None:
         raise error(f"{path} has a malformed release ID")
     for key in ("LINEAGE24_ACCEPTED_KSU_MANIFEST_SHA256", "LINEAGE24_ACCEPTED_KSU_BOOT_IMAGE_SHA256"):
@@ -1085,7 +1117,7 @@ def render_accepted(manifest_bytes: bytes, manifest: dict, *, archives: str = "y
     if archives not in ARCHIVE_STATES:
         raise ValueError(f"archives must be in {ARCHIVE_STATES}")
     values = {
-        "LINEAGE24_ACCEPTED_KSU_SCHEMA": str(ARTIFACT_SCHEMA),
+        "LINEAGE24_ACCEPTED_KSU_SCHEMA": str(manifest["schema_version"]),
         "LINEAGE24_ACCEPTED_KSU_RELEASE_ID": manifest["release_id"],
         "LINEAGE24_ACCEPTED_KSU_MANIFEST_SHA256": magisk_image.sha256_bytes(manifest_bytes),
         "LINEAGE24_ACCEPTED_KSU_BOOT_IMAGE_SHA256": manifest["boot_image"]["sha256"],
@@ -1149,6 +1181,11 @@ def check_ksu_directory(
 
     if pin is not None:
         ksu = manifest["kernelsu"]
+        if (ksu.get("package_name"), ksu.get("certificate_sha256")) != (
+            pin.kernelsu_package_name,
+            pin.kernelsu_certificate_sha256,
+        ):
+            raise error("KernelSU manager identity does not match metadata/kernelsu.env")
         if (ksu["version_name"], ksu["version_code"]) != (pin.kernelsu_version, pin.kernelsu_version_code):
             raise error("KernelSU manifest does not match pinned KernelSU version")
         if (manifest["apk"]["sha256"], manifest["apk"]["size"]) != (
@@ -1195,6 +1232,8 @@ def check_ksu_directory(
             raise error("ksu_susfs entry does not match metadata/kernelsu.env")
 
     if accepted is not None:
+        if str(manifest["schema_version"]) != accepted["LINEAGE24_ACCEPTED_KSU_SCHEMA"]:
+            raise error("KernelSU manifest schema differs from accepted-ksu.env")
         if manifest["release_id"] != accepted["LINEAGE24_ACCEPTED_KSU_RELEASE_ID"]:
             raise error("KernelSU artifact is for another release than accepted-ksu.env")
         if magisk_image.sha256_bytes(manifest_bytes) != accepted["LINEAGE24_ACCEPTED_KSU_MANIFEST_SHA256"]:

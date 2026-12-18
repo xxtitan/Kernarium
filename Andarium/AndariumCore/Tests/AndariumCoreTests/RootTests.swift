@@ -157,6 +157,97 @@ struct RootReleaseTests {
     }
 }
 
+struct RootManagerIdentityTests {
+    private let package = "org.example.Test_42"
+    private let certificate = String(repeating: "a1", count: 32)
+
+    private func variant(schema: Any = 2, package: Any? = nil, certificate: Any? = nil) throws -> RootRelease.Variant? {
+        var manager: [String: Any] = ["version_name": "v3", "version_code": 300]
+        manager["package_name"] = package
+        manager["certificate_sha256"] = certificate
+        let object: [String: Any] = [
+            "schema_version": schema,
+            "kernelsu": manager,
+            "apk": ["path": "ksu/manager.apk"],
+            "boot_image": ["path": RootRelease.ksuBootImage],
+            "meta_overlayfs": ["path": "ksu/meta.zip"],
+            "resusfs": ["path": "ksu/module.zip"],
+            "ksu_susfs": ["path": "ksu/tool"],
+        ]
+        return RootRelease.parseKsuManifest(try JSONSerialization.data(withJSONObject: object))?.variant
+    }
+
+    @Test func onlyTheOriginalSchemaImpliesTheOfficialManager() throws {
+        #expect(try variant(schema: 1)?.packageName == "me.weishu.kernelsu")
+        #expect(try variant(schema: 1, package: package, certificate: certificate) == nil)
+        #expect(try variant() == nil)
+        #expect(try variant(package: package) == nil)
+        #expect(try variant(certificate: certificate) == nil)
+        #expect(try variant(package: package, certificate: certificate)?.packageName == package)
+        for schema: Any in [true, 0, "2", 3] {
+            #expect(try variant(schema: schema, package: package, certificate: certificate) == nil)
+        }
+    }
+
+    @Test func rejectsUnsafeShellArgumentsAndMalformedCertificates() throws {
+        let longest = "a." + String(repeating: "b", count: 252)
+        #expect(try variant(package: longest, certificate: certificate) != nil)
+        for invalid: Any in [
+            NSNull(), 0, "", "single", "a..b", "a.1b", "a.b;", "a.b\n", "a.b'c", "a.b $c", "a.b/c",
+            "á.b", longest + "b", MagiskApp.package,
+        ] {
+            #expect(try variant(package: invalid, certificate: certificate) == nil)
+        }
+        for invalid: Any in [NSNull(), 0, "", certificate.uppercased(), certificate + "1", String(repeating: "g", count: 64)] {
+            #expect(try variant(package: package, certificate: invalid) == nil)
+        }
+    }
+
+    @Test func aChangedPackageGetsItsOwnInstallAndOpensItsDeclaredLauncher() async throws {
+        let selected = try #require(try variant(package: package, certificate: certificate))
+        let release = try #require(RootRelease(kernelsu: selected))
+        let previous = """
+            {"provider":"kernelsu","ksuAppVersionCode":400,"ksuAppEverHandled":true,
+             "ksuAppAbsentKept":true,"appVersionCode":50}
+            """
+        var state = try JSONDecoder().decode(RootState.self, from: Data(previous.utf8))
+        let component = "\(package)/me.weishu.kernelsu.ui.MainActivity"
+        let shell = RootScriptedShell { [package] command in
+            let answer: String
+            switch command {
+            case MagiskApp.probeCommand(package: package): answer = ""
+            case MagiskApp.userStateCommand: answer = "RUNNING_UNLOCKED"
+            case MagiskApp.resolveCommand(package: package): answer = component
+            case MagiskApp.startCommand(component: component): answer = "Starting: Intent"
+            case MagiskApp.focusCommand: answer = "topDisplayFocusedRootTask=Task{abc #1 type=standard A=10126:\(package)}"
+            default: Issue.record("unexpected manager command \(command)"); answer = ""
+            }
+            return GuestShellOutput(text: answer, exitCode: 0)
+        }
+        let outcome = await RootAppStep.run(
+            shell: shell, release: release, state: state, provider: .kernelsu, installing: {}, install: {}, sleep: { _ in })
+        guard case .installed(let learned) = outcome else { Issue.record("\(outcome)"); return }
+        #expect(learned.ksuAppInstall == .init(reason: .absent, installed: true, opened: true))
+        state.adoptApp(from: learned, for: .kernelsu)
+        #expect(state.ksuAppVersionCode == 300 && state.ksuAppEverHandled && !state.ksuAppAbsentKept)
+        #expect(state.appVersionCode == 50)
+        var restored = try JSONDecoder().decode(RootState.self, from: JSONEncoder().encode(state))
+        let absent = await RootAppStep.run(
+            shell: shell, release: release, state: restored, provider: .kernelsu, installing: {},
+            install: { Issue.record("a removed manager was put back") })
+        #expect(absent == .absentKept)
+        let renamed = try #require(try variant(package: "org.example.renamed", certificate: certificate))
+        #expect(restored.forManager(renamed).ksuAppVersionCode == nil)
+        let other = try #require(try variant(package: package, certificate: String(repeating: "b", count: 64)))
+        #expect(restored.forManager(other).ksuAppVersionCode == nil)
+        restored.setProvider(nil)
+        #expect(RootOffRule.removesApp(state: restored.forManager(selected), provider: .kernelsu, policy: .uninstall))
+        #expect(!RootOffRule.removesApp(state: restored.forManager(other), provider: .kernelsu, policy: .uninstall))
+        restored.dataDiskReplaced()
+        #expect(restored == RootState())
+    }
+}
+
 struct RootStateTests {
     private let host = HostDevice(
         name: "iPhone", processorCount: 6, memory: MemoryPolicy(maximumsMiB: [4096]), freeStorageBytes: 40_000_000_000
@@ -685,7 +776,7 @@ actor RootCounter {
         let legacy = try JSONDecoder().decode(RootState.self, from: Data(#"{"on":true}"#.utf8))
         #expect(legacy.provider == .magisk && legacy.on)
 
-        // KernelSU selection round-trips and reports runtimeValue 2 and me.weishu.kernelsu.
+        // KernelSU selection round-trips and reports runtimeValue 2.
         var ksuState = RootState()
         ksuState.setProvider(.kernelsu)
         ksuState.ksuAppVersionCode = 32_680
@@ -695,7 +786,6 @@ actor RootCounter {
         #expect(decoded == ksuState)
         #expect(decoded.provider == .kernelsu && decoded.on)
         #expect(RootProvider.kernelsu.runtimeValue == 2)
-        #expect(RootProvider.kernelsu.packageName == "me.weishu.kernelsu")
 
         // SessionRecord with `ramdisk kernelsu` triggers RootFallbackRule before boot completes.
         let crashed = try #require(SessionRecord(text: """
@@ -717,6 +807,8 @@ actor RootCounter {
             magisk: .init(versionName: "v31.1", versionCode: 31_100, apkPath: "root/Magisk-v31.1.apk"),
             kernelsu: .init(versionName: "v3.3.1", versionCode: 32_680, apkPath: "ksu/KernelSU-v3.3.1.apk")))
         #expect(dual.availableProviders == [.magisk, .kernelsu])
+        #expect(dual.kernelsu?.packageName == "me.weishu.kernelsu")
+        #expect(dual.magisk?.packageName == MagiskApp.package)
         let reportText = RootReport.text(state: ksuState, release: dual, lastBoot: .kernelsu)
         #expect(reportText.contains("root switch: on (KernelSU)"))
         #expect(reportText.contains("last start booted the KernelSU ramdisk: yes"))

@@ -691,13 +691,29 @@ Passing `androidboot.kernarium.safe_mode=1` on first boot maps to
 An accepted release can also have an independent KernelSU companion artifact
 (`tools/ksu-boot.py`, `tools/ksu_image.py`, `tools/verify-ksu-boot.py`) built
 from its stock `init_boot` and the four pinned inputs declared in
-[`metadata/kernelsu.env`](metadata/kernelsu.env): the official `KernelSU` APK,
+[`metadata/kernelsu.env`](metadata/kernelsu.env): the Helium `KernelSU` APK,
 the `meta-overlayfs` metamodule archive, the `ReSuSFS` module archive and the
 `ksu_susfs` arm64 utility. Installed below `.build/android/ksu/<release_dir>`
 (`install-release.py --ksu-artifact`) and staged to `.build/andarium-system/ksu/`
 (`Andarium/scripts/stage-system-image.py`), it leaves `release-manifest.json`
 and `root/` unchanged, and `metadata/accepted-ksu.env` (`scripts/check-embedded-artifacts.py --ksu`)
 gates its inclusion in Release archives.
+
+[`tools/ksu-manager.py`](tools/ksu-manager.py) prepares the manager from the
+reviewed upstream APK using Apktool 3.0.3, JDK keytool and Android apksigner.
+For a new distribution, run `ksu-manager.py init --identity <private-directory>`
+once and back up the entire directory outside the checkout. Pin the printed
+package name, certificate size and digest in `metadata/kernelsu.env` and in
+the [built-in driver](../../kernel/mainline-6.18/README.md#android-product).
+The driver checks the package and certificate before granting manager access.
+
+Reuse that directory with `ksu-manager.py build` for every update. Review the
+upstream APK layout and update its pinned input digest when adopting a new
+release. Pin the signed APK's size and digest in `metadata/kernelsu.env`.
+The manager and `ksud` keep the same package name across releases, guests
+and snapshots. Andarium delivers manager upgrades with the companion.
+Upstream manager update checks default to off and module updates retain
+their own settings.
 
 An accepted release can likewise have a MindTheGapps Core companion system
 artifact (`tools/gapps-system.py`, `tools/gapps_image.py`,

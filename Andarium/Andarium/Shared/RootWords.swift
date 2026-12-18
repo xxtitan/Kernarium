@@ -47,7 +47,7 @@ enum RootWords {
     static let stepTitle = String(localized: "Magisk app")
     static let ksuStepTitle = String(localized: "KernelSU app")
     static let stepDetail = String(localized: "Installs the official Magisk app")
-    static let ksuStepDetail = String(localized: "Installs the official KernelSU app")
+    static let ksuStepDetail = String(localized: "Installs the KernelSU app")
     static let appFailedTitle = String(localized: "Magisk app not installed")
     static let ksuAppFailedTitle = String(localized: "KernelSU app not installed")
     static let appFailedMessage = String(
@@ -171,7 +171,7 @@ enum RootWords {
     static let reinstallName = String(localized: "Reinstall Magisk app")
     static let ksuReinstallName = String(localized: "Reinstall KernelSU app")
     static let reinstallHint = String(localized: "Starts Android and installs the official Magisk app")
-    static let ksuReinstallHint = String(localized: "Starts Android and installs the official KernelSU app")
+    static let ksuReinstallHint = String(localized: "Starts Android and installs the KernelSU app")
 
     static func reinstallName(for provider: RootProvider) -> String {
         provider == .kernelsu ? ksuReinstallName : reinstallName

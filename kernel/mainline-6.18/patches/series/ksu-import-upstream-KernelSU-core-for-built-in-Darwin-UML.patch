@@ -686,7 +686,7 @@ index 0000000000000000000000000000000000000000..d159169d1050894d3ea3b98e1c965c40
 +Public License instead of this License.
 diff --git a/drivers/kernelsu/Makefile b/drivers/kernelsu/Makefile
 new file mode 100644
-index 0000000000000000000000000000000000000000..6e88bb558869f58b9a363d2ee86f2ad62145035a
+index 0000000000000000000000000000000000000000..e86001fbcb672b40a03cba166ab1986a2c6f1672
 --- /dev/null
 +++ b/drivers/kernelsu/Makefile
 @@ -0,0 +1,60 @@
@@ -741,9 +741,9 @@ index 0000000000000000000000000000000000000000..6e88bb558869f58b9a363d2ee86f2ad6
 +ccflags-y += -I$(src) -I$(src)/include
 +
 +ccflags-y += -DKSU_VERSION=32767
-+ccflags-y += -DKSU_PACKAGE_NAME=\"me.weishu.kernelsu\"
-+ccflags-y += -DEXPECTED_SIZE=0x033b
-+ccflags-y += -DEXPECTED_HASH=\"c371061b19d8c7d7d6133c6a9bafe198fa944e50c1b31c9d8daa8d7f1fc2d2d6\"
++ccflags-y += -DKSU_PACKAGE_NAME=\"app.hlm.irvjhxzvdw\"
++ccflags-y += -DEXPECTED_SIZE=0x02dd
++ccflags-y += -DEXPECTED_HASH=\"1a421f37d16f60a99ccc9c587698dde01e99be6277a37d49503066feae9b37b5\"
 +ccflags-y += -DKSU_IS_PR_BUILD=0
 +
 +ccflags-y += -Wno-strict-prototypes -Wno-int-conversion -Wno-gcc-compat -Wno-missing-prototypes

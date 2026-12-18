@@ -76,7 +76,8 @@ public enum RootAppStep {
         guard let variant = release.variant(for: provider) else {
             return .failed(state)
         }
-        let package = provider.packageName
+        let state = state.forManager(variant)
+        let package = variant.packageName
         let attempt = Attempt(state)
         let deadline = clocking.now().advanced(by: limit)
         let outcome = await bounded(until: deadline, clocking) { () -> Outcome in

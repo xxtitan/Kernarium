@@ -471,7 +471,10 @@ show the end screen and require reopening the app.
   removing the previous provider's manager app, falls back to non-rooted boots
   after an incomplete rooted start using the previous `SessionRecord`, and
   offers one-shot `safe_mode` recovery starts when the release supports it
-  (`andarium/root.txt`).
+  (`andarium/root.txt`). The [KernelSU companion](../android/lineage-24/README.md)
+  identifies its manager by package name and signing certificate. A change
+  of identity starts a new installation record even at the same version.
+  The previous package and its private data remain on the guest.
 - **Input, VoiceOver, keyboard/mouse and resolution.** Touch and cancellation
   use [GuestHost](../GuestHost/README.md); idle side keys fade to Settings'
   opacity unless accessibility settings keep them solid (`SideKeysFade`).

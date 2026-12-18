@@ -15,13 +15,6 @@ public enum RootProvider: String, Codable, CaseIterable, Equatable, Sendable {
         }
     }
 
-    public var packageName: String {
-        switch self {
-        case .magisk: return "com.topjohnwu.magisk"
-        case .kernelsu: return "me.weishu.kernelsu"
-        }
-    }
-
     public var runtimeValue: UInt32 {
         switch self {
         case .magisk: return 1
@@ -40,10 +33,37 @@ public enum RootProvider: String, Codable, CaseIterable, Equatable, Sendable {
 /// What the Android release Andarium carries holds for root: the Magisk files
 /// under `root/`, the companion KernelSU files under `ksu/`, or both.
 public struct RootRelease: Equatable, Sendable {
+    /// The accepted companion identifies its manager by application ID and signing certificate.
+    struct KsuManager: Equatable, Codable, Sendable {
+        let packageName: String
+        let certificateSHA256: String
+
+        static let official = KsuManager(
+            packageName: "me.weishu.kernelsu",
+            certificateSHA256: "c371061b19d8c7d7d6133c6a9bafe198fa944e50c1b31c9d8daa8d7f1fc2d2d6")
+
+        static func parse(schema: Int, fields: [String: Any]) -> Self? {
+            if schema == 1 {
+                guard fields["package_name"] == nil, fields["certificate_sha256"] == nil else { return nil }
+                return .official
+            }
+            guard schema == 2,
+                let package = fields["package_name"] as? String,
+                AndroidComponent.isPackageName(package), package.utf8.count <= 254, package != MagiskApp.package,
+                let digest = fields["certificate_sha256"] as? String, digest.utf8.count == 64,
+                digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+            else { return nil }
+            return Self(packageName: package, certificateSHA256: digest)
+        }
+    }
+
     public struct Variant: Equatable, Sendable {
         public var versionName: String
         public var versionCode: Int
         public var apkPath: String
+        fileprivate var ksuManager: KsuManager?
+
+        public var packageName: String { ksuManager?.packageName ?? MagiskApp.package }
 
         public init(versionName: String, versionCode: Int, apkPath: String) {
             self.versionName = versionName
@@ -111,9 +131,10 @@ public struct RootRelease: Equatable, Sendable {
     }
 
     public init?(magisk: Variant? = nil, kernelsu: Variant? = nil) {
-        guard magisk != nil || kernelsu != nil else { return nil }
+        guard magisk != nil || kernelsu != nil, magisk?.ksuManager == nil else { return nil }
         self.magisk = magisk
         self.kernelsu = kernelsu
+        if self.kernelsu?.ksuManager == nil { self.kernelsu?.ksuManager = .official }
     }
 
     /// The `root` object of a release manifest (schema 8), or nil when the
@@ -136,7 +157,9 @@ public struct RootRelease: Equatable, Sendable {
     /// required payload paths under `ksu/`.
     static func parseKsuManifest(_ data: Data) -> (variant: Variant, files: [String])? {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let schema = object["schema_version"] as? NSNumber, isVersionCode(schema),
             let ksu = object["kernelsu"] as? [String: Any],
+            let manager = KsuManager.parse(schema: schema.intValue, fields: ksu),
             let name = ksu["version_name"] as? String, isVersionName(name),
             let number = ksu["version_code"] as? NSNumber, isVersionCode(number),
             let apk = object["apk"] as? [String: Any], let apkPath = apk["path"] as? String,
@@ -150,7 +173,8 @@ public struct RootRelease: Equatable, Sendable {
             let susfsBin = object["ksu_susfs"] as? [String: Any], let susfsPath = susfsBin["path"] as? String,
             isSubdirectoryPath(susfsPath, directory: "ksu")
         else { return nil }
-        let variant = Variant(versionName: name, versionCode: number.intValue, apkPath: apkPath)
+        var variant = Variant(versionName: name, versionCode: number.intValue, apkPath: apkPath)
+        variant.ksuManager = manager
         return (variant, [imagePath, apkPath, metaPath, resusPath, susfsPath])
     }
 
@@ -314,6 +338,8 @@ public struct RootState: Equatable, Codable, Sendable {
     public var ksuAppVersionCode: Int?
     /// The application has put the KernelSU app in this guest at some time.
     public var ksuAppEverHandled = false
+    /// The identity the KernelSU install records describe. Earlier records describe the official APK.
+    private var ksuManager: RootRelease.KsuManager = .official
 
     /// The last install of the Magisk app the application ran, and why, for
     /// the bug report.
@@ -427,10 +453,21 @@ public struct RootState: Equatable, Codable, Sendable {
         appEverHandled = false
         appInstall = nil
         appAbsentKept = false
-        ksuAppVersionCode = nil
+        resetKsuApp(for: .official)
+    }
+
+    private mutating func resetKsuApp(for manager: RootRelease.KsuManager) {
+        ksuManager = manager
         ksuAppEverHandled = false
-        ksuAppInstall = nil
-        ksuAppAbsentKept = false
+        forgetApp(for: .kernelsu)
+    }
+
+    /// A changed identity gets its own first installation even at the same version.
+    public func forManager(_ variant: RootRelease.Variant) -> Self {
+        guard let manager = variant.ksuManager, manager != ksuManager else { return self }
+        var state = self
+        state.resetKsuApp(for: manager)
+        return state
     }
 
     public mutating func forgetApp(for target: RootProvider) {
@@ -445,6 +482,9 @@ public struct RootState: Equatable, Codable, Sendable {
 
     public mutating func adoptApp(from learned: RootState, for target: RootProvider) {
         guard provider == target else { return }
+        if target == .kernelsu, ksuManager != learned.ksuManager {
+            resetKsuApp(for: learned.ksuManager)
+        }
         setEverHandled(everHandled(for: target) || learned.everHandled(for: target), for: target)
         if let code = learned.versionCode(for: target) {
             setVersionCode(max(versionCode(for: target) ?? 0, code), for: target)
@@ -468,7 +508,7 @@ public struct RootState: Equatable, Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case on, provider, attention, appVersionCode, appEverHandled, appInstall, appAbsentKept
-        case ksuAppVersionCode, ksuAppEverHandled, ksuAppInstall, ksuAppAbsentKept, updateNoticeClosed
+        case ksuManager, ksuAppVersionCode, ksuAppEverHandled, ksuAppInstall, ksuAppAbsentKept, updateNoticeClosed
     }
 
     public init(from decoder: Decoder) throws {
@@ -485,6 +525,7 @@ public struct RootState: Equatable, Codable, Sendable {
         appEverHandled = try values.decodeIfPresent(Bool.self, forKey: .appEverHandled) ?? false
         appInstall = try? values.decodeIfPresent(AppInstall.self, forKey: .appInstall)
         appAbsentKept = (try? values.decodeIfPresent(Bool.self, forKey: .appAbsentKept)) ?? false
+        ksuManager = try values.decodeIfPresent(RootRelease.KsuManager.self, forKey: .ksuManager) ?? .official
         ksuAppVersionCode = try? values.decodeIfPresent(Int.self, forKey: .ksuAppVersionCode)
         ksuAppEverHandled = (try? values.decodeIfPresent(Bool.self, forKey: .ksuAppEverHandled)) ?? false
         ksuAppInstall = try? values.decodeIfPresent(AppInstall.self, forKey: .ksuAppInstall)
@@ -503,6 +544,7 @@ public struct RootState: Equatable, Codable, Sendable {
         try container.encode(appEverHandled, forKey: .appEverHandled)
         try container.encodeIfPresent(appInstall, forKey: .appInstall)
         try container.encode(appAbsentKept, forKey: .appAbsentKept)
+        if ksuManager != .official { try container.encode(ksuManager, forKey: .ksuManager) }
         try container.encodeIfPresent(ksuAppVersionCode, forKey: .ksuAppVersionCode)
         if ksuAppEverHandled {
             try container.encode(ksuAppEverHandled, forKey: .ksuAppEverHandled)
@@ -532,7 +574,7 @@ extension Guest {
     }
 }
 
-/// The root manager app (`com.topjohnwu.magisk` or `me.weishu.kernelsu`) and how the guest is asked about it.
+/// How the guest is asked about a root manager app.
 public enum MagiskApp {
     public static let package = "com.topjohnwu.magisk"
 

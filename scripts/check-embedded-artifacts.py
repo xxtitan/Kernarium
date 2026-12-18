@@ -1204,18 +1204,10 @@ def check_aot(repo, report, app, acknowledgements=False):
 # --------------------------------------------------------------- KernelSU --
 
 
-def _check_ksu_tree(report, system_dir, expected_manifest_sha256, label):
+def _check_ksu_tree(report, system_dir, accepted, label):
     held = system_dir / ksu_image.KSU_DIRECTORY
     try:
-        _, manifest, _ = ksu_image.check_ksu_directory(
-            held,
-            lambda msg: ValueError(msg),
-            accepted={
-                "LINEAGE24_ACCEPTED_KSU_RELEASE_ID": expected_manifest_sha256[0],
-                "LINEAGE24_ACCEPTED_KSU_MANIFEST_SHA256": expected_manifest_sha256[1],
-                "LINEAGE24_ACCEPTED_KSU_BOOT_IMAGE_SHA256": expected_manifest_sha256[2],
-            },
-        )
+        _, manifest, _ = ksu_image.check_ksu_directory(held, ValueError, accepted=accepted)
         return manifest
     except ValueError as error:
         report.error(f"{label} has invalid or mismatched KernelSU files", str(error))
@@ -1266,11 +1258,6 @@ def check_ksu(repo, report, staged_root, app):
         report.error(f"{label} is not for the accepted Android release {accepted_release}")
         return
 
-    binding = (
-        release_id,
-        accepted["LINEAGE24_ACCEPTED_KSU_MANIFEST_SHA256"],
-        accepted["LINEAGE24_ACCEPTED_KSU_BOOT_IMAGE_SHA256"],
-    )
     if not archives:
         if has_staged:
             report.error(
@@ -1289,7 +1276,7 @@ def check_ksu(repo, report, staged_root, app):
                 f"{staged_ksu} is missing; stage with Andarium/scripts/stage-system-image.py",
             )
         else:
-            _check_ksu_tree(report, staged_root, binding, "the staged system")
+            _check_ksu_tree(report, staged_root, accepted, "the staged system")
         if app is not None:
             if not has_packaged:
                 report.error(
@@ -1297,7 +1284,7 @@ def check_ksu(repo, report, staged_root, app):
                     f"{packaged_ksu} is missing",
                 )
             else:
-                _check_ksu_tree(report, app / PACKAGED_SYSTEM, binding, "the packaged system")
+                _check_ksu_tree(report, app / PACKAGED_SYSTEM, accepted, "the packaged system")
 
     installed = repo / INSTALLED_KSU / release_directory
     if not installed.is_dir():

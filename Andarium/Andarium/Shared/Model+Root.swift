@@ -259,7 +259,8 @@ extension AppModel {
         guard let root = guest?.root, let chosen = root.provider,
             availableRootProviders.contains(chosen)
         else { return false }
-        return !root.paused && root.absentKept(for: chosen)
+        let state = driver?.rootRelease?.variant(for: chosen).map { root.forManager($0) } ?? root
+        return !state.paused && state.absentKept(for: chosen)
     }
 
     /// The row's Reinstall: forgets the recorded manager app for the active
@@ -359,9 +360,12 @@ extension AppModel {
     }
 
     private func runRootOffStep(driver: any RuntimeDriver, shell: any GuestShell) async {
-        guard let state = guest?.root else { return }
-        for provider in RootProvider.allCases where RootOffRule.removesApp(state: state, provider: provider) {
-            if await RootOffRule.removeAppIfAny(shell: shell, package: provider.packageName, limit: .seconds(15)) {
+        guard let state = guest?.root, let release = driver.rootRelease else { return }
+        for provider in release.availableProviders {
+            guard let variant = release.variant(for: provider),
+                RootOffRule.removesApp(state: state.forManager(variant), provider: provider)
+            else { continue }
+            if await RootOffRule.removeAppIfAny(shell: shell, package: variant.packageName, limit: .seconds(15)) {
                 guest?.root.setEverHandled(false, for: provider)
                 persistNow()
             }
