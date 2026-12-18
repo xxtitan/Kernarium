@@ -7,6 +7,7 @@ from __future__ import annotations
 __import__("sys").dont_write_bytecode = True
 
 import argparse
+import re
 from pathlib import Path
 
 import gapps_image
@@ -14,6 +15,34 @@ import gapps_image
 
 def error(message: str) -> SystemExit:
     return SystemExit(f"GApps system image verifier: {message}")
+
+
+def verify_first_boot(manifest: dict, log: str) -> None:
+    """A skipped package alone could be using a previous boot's data cache."""
+    if manifest["schema_version"] != gapps_image.ARTIFACT_SCHEMA:
+        raise error("the image does not carry the GApps ART artifacts")
+    start = re.search(r"ArtService: Dexopting \d+ packages with reason=first-boot\b", log)
+    end = "Watchdog: Resuming HandlerChecker: main thread for reason: dexopt."
+    if not start or end not in log[start.end():]:
+        raise error("missing or incomplete first-boot dexopt log")
+    window = log[start.end():].split(end, 1)[0]
+    skipped = set()
+    for line in window.splitlines():
+        if "ArtService: Dexopt result:" not in line:
+            continue
+        result = re.search(r"\[packageName = ([\w.]+)\].*?, status=(\w+)", line)
+        if not result or result[2] != "SKIPPED":
+            raise error(f"unexpected first-boot dexopt result: {line.strip()}")
+        skipped.add(result[1])
+    for app in ("com.android.vending", "com.google.android.partnersetup", "com.google.android.gms"):
+        if app not in skipped:
+            raise error(f"missing first-boot SKIPPED result for {app}")
+    for stem in gapps_image.ART_CACHE.values():
+        location = "/product/" + stem
+        if stem.startswith("etc/gapps-oat/"):
+            location = "/system/framework/oat/arm64/" + Path(stem).name
+        if f"({location}.odex) is kOatUpToDate with filter 'verify'" not in window:
+            raise error(f"ART did not confirm the image artifact {location}.odex")
 
 
 def main() -> None:
@@ -24,6 +53,7 @@ def main() -> None:
         help="a staged or packaged system directory containing gapps/manifest.json, guest/system.img and release-manifest.json",
     )
     parser.add_argument("--artifact", type=Path, help="a standalone gapps/ artifact directory")
+    parser.add_argument("--first-boot-log", type=Path, help="check fresh-data logcat main and system buffers")
     parser.add_argument("--release", type=Path, help="the stock release directory --artifact or --system was built from")
     parser.add_argument(
         "--pin",
@@ -52,13 +82,8 @@ def main() -> None:
         manifest = gapps_image.verify_staged_system(
             system, error, pin=pin, accepted=accepted, stock_release=stock
         )
-        print(
-            f"verified staged GApps system of {system.name}: "
-            f"{manifest['gapps']['name']} {manifest['gapps']['version']} ({manifest['gapps']['profile']})"
-        )
-        return
-
-    if args.artifact is not None:
+        subject = f"staged GApps system of {system.name}"
+    elif args.artifact is not None:
         artifact = args.artifact.resolve()
         if args.release is not None:
             manifest = gapps_image.verify_against_release(
@@ -68,13 +93,14 @@ def main() -> None:
             _, manifest = gapps_image.check_gapps_directory(
                 artifact, error, pin=pin, accepted=accepted
             )
-        print(
-            f"verified GApps artifact for {manifest['release_id']}: "
-            f"{manifest['gapps']['name']} {manifest['gapps']['version']} ({manifest['gapps']['profile']})"
-        )
-        return
+        subject = f"GApps artifact for {manifest['release_id']}"
+    else:
+        raise error("supply either --system or --artifact")
 
-    raise error("supply either --system or --artifact")
+    if args.first_boot_log is not None:
+        verify_first_boot(manifest, args.first_boot_log.read_text(encoding="utf-8", errors="replace"))
+    gapps = manifest["gapps"]
+    print(f"verified {subject}: {gapps['name']} {gapps['version']} ({gapps['profile']})")
 
 
 if __name__ == "__main__":

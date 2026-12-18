@@ -10,9 +10,8 @@ remain bound to the same stock partitions. The repacked `product` also carries
 the device identity of `support/identity/kodiak.prop` in its `etc/build.prop`,
 which init reads last, so its values override the other partitions'.
 
-Synthesis uses a Zstandard-capable `fsck.erofs` and `mkfs.erofs`; verification
-reads GPT and EROFS metadata in pure Python so staging and archive checks need
-no external EROFS binary.
+Synthesis uses Zstandard-capable EROFS tools, the Android launcher and 7-Zip.
+Staging and archive checks read GPT and EROFS metadata in pure Python.
 """
 
 from __future__ import annotations
@@ -58,7 +57,7 @@ DISK_TOOL_PATH = ANDROID_ROOT / "tools/ubd-disk.py"
 DEFAULT_EROFS_BIN = REPO_ROOT / ".build/erofs-zstd/bin"
 IDENTITY_SOURCE = "android/lineage-24/support/identity/kodiak.prop"
 
-ARTIFACT_SCHEMA = 1
+ARTIFACT_SCHEMA = 2
 GAPPS_DIRECTORY = "gapps"
 MANIFEST_NAME = "manifest.json"
 MANIFEST_PATH = f"{GAPPS_DIRECTORY}/{MANIFEST_NAME}"
@@ -134,7 +133,34 @@ CORE_PARTITION_FILES: dict[str, tuple[str, ...]] = {
     "system_ext": CORE_SYSTEM_EXT_FILES,
 }
 
-GENERATOR_INPUTS = (
+# The three primary dex locations that ART verifies on a clean data disk.
+# The GMS APEX mount point uses its manifest name, not the .prodvic filename.
+GMS_OAT = (
+    "apex@com.google.android.gmssystem@priv-app@PrebuiltGmsCoreVic@361800000"
+    "@PrebuiltGmsCoreVic.apk@classes"
+)
+ART_CACHE = {
+    f"product@priv-app@{app}@{app}.apk@classes": f"priv-app/{app}/oat/arm64/{app}"
+    for app in ("GooglePartnerSetup", "Phonesky")
+}
+ART_CACHE[GMS_OAT] = f"etc/gapps-oat/arm64/{GMS_OAT}"
+ART_CACHE_NAMES = {
+    f"{dest}.{target}": f"{source}.{ext}"
+    for source, dest in ART_CACHE.items()
+    for ext, target in (("dex", "odex"), ("vdex", "vdex"))
+}
+ART_FILES = tuple(ART_CACHE_NAMES)
+ART_COMPILE_PATH = "etc/init/kernarium_gapps_compile.rc"
+ART_INIT_PATH = "etc/init/kernarium_gapps_oat.rc"
+# ART resolves APEX app odex files under /system. Keep stock files first and
+# expose only the GMS pair as a second, read-only lower layer before odsign.
+ART_INIT = (
+    b"on post-fs\n"
+    b"    mount overlay overlay /system/framework/oat/arm64 ro nodev nosuid "
+    b"lowerdir=/system/framework/oat/arm64:/product/etc/gapps-oat/arm64\n"
+)
+
+GENERATOR_INPUTS_V1 = (
     "android/lineage-24/metadata/gapps.env",
     "android/lineage-24/overlay/config/erofs_compress_hints.txt",
     "android/lineage-24/support/identity/kodiak.prop",
@@ -143,6 +169,7 @@ GENERATOR_INPUTS = (
     "android/lineage-24/tools/gapps_image.py",
     "android/lineage-24/tools/ubd-disk.py",
 )
+GENERATOR_INPUTS = (*GENERATOR_INPUTS_V1, "android/lineage-24/tools/gapps_art.py")
 
 ACCEPTED_FIELDS = (
     ("LINEAGE24_ACCEPTED_GAPPS_SCHEMA", True),
@@ -569,6 +596,7 @@ def repack_partition(
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
+            timeout=180,
             check=False,
         )
         if unpack.returncode != 0:
@@ -619,7 +647,8 @@ def repack_partition(
 
         hints = scratch / "compress-hints.txt"
         hint_lines = [compress_hints.read_text(encoding="utf-8").rstrip("\n")]
-        hint_lines.extend(f"0 ^{re.escape(rel)}$" for rel in sorted(rewritten))
+        plain = set(rewritten) | (set(injected_files) & {*ART_FILES, ART_INIT_PATH})
+        hint_lines.extend(f"0 ^{re.escape(rel)}$" for rel in sorted(plain))
         hints.write_text("\n".join(hint_lines) + "\n", encoding="utf-8")
 
         all_paths = ["."] + sorted(
@@ -687,6 +716,7 @@ def repack_partition(
                 stdin=tar_in,
                 capture_output=True,
                 text=True,
+                timeout=900,
                 check=False,
             )
         if pack.returncode != 0:
@@ -734,10 +764,14 @@ def assemble_gapps_system_disk(
     mkfs_erofs: Path,
     out_disk: Path,
     out_layout: Path,
+    emulator: Path,
+    seven_zip: Path,
     repo: Path = REPO_ROOT,
     error: Error,
 ) -> dict:
     """Build the GApps `system.img`, `partition-layout.json` and manifest dictionary."""
+    import gapps_art  # noqa: PLC0415
+
     android_root = repo / "android/lineage-24"
     compressor, pcluster_size = android_image.tracked_erofs_parameters(error)
     compress_hints = android_root / "overlay/config/erofs_compress_hints.txt"
@@ -787,55 +821,69 @@ def assemble_gapps_system_disk(
             unchanged_digests[part_name] = sha
 
         repacked_records: dict[str, dict[str, object]] = {}
-        identity_build_prop = b""
-        for part_name in REPACKED_PARTITIONS:
-            stock_part_file = scratch / f"{part_name}-stock.img"
-            stock_sha, _ = copy_partition_slice(
-                stock_disk, stock_layout, part_name, stock_part_file, error
-            )
-            repacked_bytes, rewritten = repack_partition(
-                partition_name=part_name,
-                stock_bytes=stock_part_file.read_bytes(),
-                injected_files=core_payloads[part_name],
-                rewritten_files=rewrites.get(part_name, {}),
+        for name in REPACKED_PARTITIONS:
+            sha, _ = copy_partition_slice(stock_disk, stock_layout, name, scratch / f"{name}-stock.img", error)
+            repacked_records[name] = {"stock_sha256": sha}
+
+        def pack(name: str, files: dict[str, bytes], compression: str = compressor) -> dict[str, bytes]:
+            image, rewritten = repack_partition(
+                partition_name=name,
+                stock_bytes=(scratch / f"{name}-stock.img").read_bytes(),
+                injected_files=files,
+                rewritten_files=rewrites.get(name, {}),
                 zip_sha256=pin.zip_sha256,
                 fsck_erofs=fsck_erofs,
                 mkfs_erofs=mkfs_erofs,
                 compress_hints=compress_hints,
-                compressor=compressor,
+                compressor=compression,
                 pcluster_size=pcluster_size,
                 error=error,
             )
-            (images_dir / f"{part_name}.img").write_bytes(repacked_bytes)
-            if part_name == IDENTITY_PARTITION:
-                identity_build_prop = rewritten[IDENTITY_FILE]
-            repacked_records[part_name] = {
-                "stock_sha256": stock_sha,
-            }
+            (images_dir / f"{name}.img").write_bytes(image)
+            return rewritten
 
+        def assemble(assembled_dir: Path) -> None:
+            assembled_dir.mkdir()
+            assembled = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(disk_tool),
+                    "assemble",
+                    "--policy",
+                    str(disk_policy),
+                    "--images-dir",
+                    str(images_dir),
+                    "--output-dir",
+                    str(assembled_dir),
+                ],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+            if assembled.returncode != 0:
+                detail = assembled.stderr.strip() or assembled.stdout.strip()
+                raise error(f"ubd-disk.py assemble failed: {detail}")
+
+        # Run the release's own ART Service on a disposable image, then rebuild
+        # product from stock so the shutdown trigger cannot reach the final disk.
+        pack("system_ext", core_payloads["system_ext"])
+        product = core_payloads["product"]
+        pack("product", {**product, ART_COMPILE_PATH: gapps_art.SHUTDOWN}, "zstd,1")
+        compiler = scratch / "compiler"
+        compiler.mkdir()
+        shutil.copyfile(manifest_path, compiler / RELEASE_MANIFEST)
+        (compiler / "boot").mkdir()
+        command_line = "boot/kernel-command-line.txt"
+        shutil.copyfile(magisk_image.real_path_below(release_dir, command_line, error), compiler / command_line)
+        assemble(compiler / "guest")
+        product.update(gapps_art.precompile(compiler, scratch, emulator, seven_zip, ART_CACHE_NAMES, error))
+        product[ART_INIT_PATH] = ART_INIT
+        identity_build_prop = pack("product", product)[IDENTITY_FILE]
         assembled_dir = scratch / "assembled"
-        assembled_dir.mkdir()
-        assembled = subprocess.run(
-            [
-                sys.executable,
-                "-B",
-                str(disk_tool),
-                "assemble",
-                "--policy",
-                str(disk_policy),
-                "--images-dir",
-                str(images_dir),
-                "--output-dir",
-                str(assembled_dir),
-            ],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if assembled.returncode != 0:
-            detail = assembled.stderr.strip() or assembled.stdout.strip()
-            raise error(f"ubd-disk.py assemble failed: {detail}")
+        assemble(assembled_dir)
         os.replace(assembled_dir / ARTIFACT_DISK_NAME, out_disk)
         os.replace(assembled_dir / ARTIFACT_LAYOUT_NAME, out_layout)
 
@@ -949,8 +997,9 @@ def validate_manifest(manifest: object, error: Error) -> dict:
         "GApps manifest",
         error,
     )
-    if doc["schema_version"] != ARTIFACT_SCHEMA:
-        raise error(f"GApps manifest schema is not {ARTIFACT_SCHEMA}")
+    version = doc["schema_version"]
+    if type(version) is not int or version not in (1, ARTIFACT_SCHEMA):
+        raise error("unknown GApps manifest schema")
     if not isinstance(doc["release_id"], str) or RELEASE_ID_RE.fullmatch(doc["release_id"]) is None:
         raise error("GApps manifest release_id is malformed")
     _expect_hex64(doc["release_manifest_sha256"], "release_manifest_sha256", error)
@@ -1005,9 +1054,12 @@ def validate_manifest(manifest: object, error: Error) -> dict:
         doc["injected_files"], set(REPACKED_PARTITIONS), "injected_files", error
     )
     for part_name in REPACKED_PARTITIONS:
+        expected_files = set(CORE_PARTITION_FILES[part_name])
+        if version == ARTIFACT_SCHEMA and part_name == "product":
+            expected_files.update((*ART_FILES, ART_INIT_PATH))
         part_files = _expect_keys(
             injected[part_name],
-            set(CORE_PARTITION_FILES[part_name]),
+            expected_files,
             f"injected_files.{part_name}",
             error,
         )
@@ -1024,7 +1076,8 @@ def validate_manifest(manifest: object, error: Error) -> dict:
     _expect_hex64(build_prop["sha256"], "identity.build_prop.sha256", error)
     _expect_size(build_prop["size"], "identity.build_prop.size", error)
 
-    gen = _expect_keys(doc["generator"], set(GENERATOR_INPUTS), "generator", error)
+    inputs = GENERATOR_INPUTS if version == ARTIFACT_SCHEMA else GENERATOR_INPUTS_V1
+    gen = _expect_keys(doc["generator"], set(inputs), "generator", error)
     for key, digest in gen.items():
         _expect_hex64(digest, f"generator[{key}]", error)
 
@@ -1054,8 +1107,8 @@ def read_accepted(path: Path, error: Error) -> dict[str, str]:
     expected = {name for name, _ in ACCEPTED_FIELDS}
     if set(values) != expected:
         raise error(f"{path} does not have exactly {sorted(expected)}")
-    if values["LINEAGE24_ACCEPTED_GAPPS_SCHEMA"] != str(ARTIFACT_SCHEMA):
-        raise error(f"{path} is not schema {ARTIFACT_SCHEMA}")
+    if values["LINEAGE24_ACCEPTED_GAPPS_SCHEMA"] not in ("1", str(ARTIFACT_SCHEMA)):
+        raise error(f"{path} has an unknown GApps schema")
     if RELEASE_ID_RE.fullmatch(values["LINEAGE24_ACCEPTED_GAPPS_RELEASE_ID"]) is None:
         raise error(f"{path} has a malformed release ID")
     for key in (
@@ -1074,7 +1127,7 @@ def render_accepted(manifest_bytes: bytes, manifest: dict, *, archives: str = "y
     if archives not in ARCHIVE_STATES:
         raise ValueError(f"archives must be in {ARCHIVE_STATES}")
     values = {
-        "LINEAGE24_ACCEPTED_GAPPS_SCHEMA": str(ARTIFACT_SCHEMA),
+        "LINEAGE24_ACCEPTED_GAPPS_SCHEMA": str(manifest["schema_version"]),
         "LINEAGE24_ACCEPTED_GAPPS_RELEASE_ID": manifest["release_id"],
         "LINEAGE24_ACCEPTED_GAPPS_MANIFEST_SHA256": magisk_image.sha256_bytes(manifest_bytes),
         "LINEAGE24_ACCEPTED_GAPPS_LAYOUT_SHA256": manifest["layout"]["sha256"],
@@ -1089,6 +1142,25 @@ def render_accepted(manifest_bytes: bytes, manifest: dict, *, archives: str = "y
         val = values[name]
         lines.append(f"{name}={val}" if bare else f"{name}='{val}'")
     return "\n".join(lines) + "\n"
+
+
+def _verify_art_file(rel: str, payload: bytes, error: Error) -> None:
+    if rel == ART_INIT_PATH:
+        if payload != ART_INIT:
+            raise error("unexpected GApps ART init rule")
+        return
+    if rel.endswith(".vdex"):
+        valid = payload.startswith(b"vdex")
+    else:
+        valid = (
+            payload.startswith(b"\x7fELF\x02\x01")
+            and payload[18:20] == b"\xb7\x00"  # EM_AARCH64
+            and b"compiler-filter\x00verify\x00" in payload
+            and b"compilation-reason\x00first-boot\x00" in payload
+            and ART_CACHE_NAMES[rel].encode() in payload
+        )
+    if not valid:
+        raise error(f"invalid GApps ART file: {rel}")
 
 
 def _verify_disk_and_erofs(
@@ -1177,12 +1249,22 @@ def _verify_disk_and_erofs(
                     raise error(f"GApps {part_name}/{rel} has unexpected mode/uid/gid/size")
                 if meta.xattrs.get("security.selinux") != SELINUX_SYSTEM_FILE:
                     raise error(f"GApps {part_name}/{rel} lacks system_file SELinux context")
-                if rel.endswith(".apex"):
-                    apex_bytes = read_uncompressed_erofs_file(
+                if rel.endswith(".apex") or rel in ART_FILES or rel == ART_INIT_PATH:
+                    payload = read_uncompressed_erofs_file(
                         part_bytes, meta, f"GApps {part_name}/{rel}", error
                     )
-                    if magisk_image.sha256_bytes(apex_bytes) != expected_file["sha256"]:
+                    if magisk_image.sha256_bytes(payload) != expected_file["sha256"]:
                         raise error(f"GApps {part_name}/{rel} payload SHA-256 differs from manifest")
+                    if rel in ART_FILES or rel == ART_INIT_PATH:
+                        _verify_art_file(rel, payload, error)
+            if part_name == "product" and ART_COMPILE_PATH in nodes:
+                raise error("GApps product contains the temporary compilation rule")
+            if part_name == "product" and manifest["schema_version"] == ARTIFACT_SCHEMA:
+                expected = {"etc/gapps-oat", "etc/gapps-oat/arm64"}
+                expected.update(path for path in ART_FILES if path.startswith("etc/gapps-oat/"))
+                overlay = {path for path in nodes if path == "etc/gapps-oat" or path.startswith("etc/gapps-oat/")}
+                if overlay != expected:
+                    raise error("unexpected GApps ART overlay contents")
             if part_name == IDENTITY_PARTITION:
                 _verify_identity(part_bytes, nodes, manifest["identity"], error)
     return layout
@@ -1233,6 +1315,8 @@ def _check_pin_and_accepted(
         ) != (pin.version, pin.android_sdk, pin.arch, pin.zip_sha256, pin.zip_size):
             raise error("GApps manifest does not match metadata/gapps.env")
     if accepted is not None:
+        if str(manifest["schema_version"]) != accepted["LINEAGE24_ACCEPTED_GAPPS_SCHEMA"]:
+            raise error("GApps artifact schema differs from accepted-gapps.env")
         if manifest["release_id"] != accepted["LINEAGE24_ACCEPTED_GAPPS_RELEASE_ID"]:
             raise error("GApps artifact is for another release than accepted-gapps.env")
         if (

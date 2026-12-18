@@ -56,6 +56,8 @@ def build_artifact(
     pin_path: Path = gapps_image.PIN_PATH,
     fsck_erofs: Path | None = None,
     mkfs_erofs: Path | None = None,
+    emulator: Path | None = None,
+    seven_zip: Path | None = None,
     repo: Path = gapps_image.REPO_ROOT,
 ) -> Path:
     if not release.is_absolute() or not gapps_inputs.is_absolute() or not output.is_absolute():
@@ -65,6 +67,14 @@ def build_artifact(
     zip_path = gapps_image.resolve_pinned_zip(gapps_inputs, pin, error)
     fsck_bin = gapps_image.resolve_erofs_tool(fsck_erofs, "fsck.erofs", error)
     mkfs_bin = gapps_image.resolve_erofs_tool(mkfs_erofs, "mkfs.erofs", error)
+
+    launcher = emulator or repo / ".build/presets/macos-android17/bin/uml-darwin-android17"
+    extractor = str(seven_zip) if seven_zip else "7zz"
+    if not launcher.is_file() or not os.access(launcher, os.X_OK):
+        raise error("the ART pass requires the macos-android17 launcher (or --emulator)")
+    resolved = shutil.which(extractor)
+    if resolved is None:
+        raise error("the ART pass requires 7zz (or --seven-zip) with GPT and Ext support")
 
     if output.exists() or output.is_symlink():
         if output.is_symlink() or not output.is_dir() or any(output.iterdir()):
@@ -83,6 +93,8 @@ def build_artifact(
             zip_path=zip_path,
             fsck_erofs=fsck_bin,
             mkfs_erofs=mkfs_bin,
+            emulator=launcher.resolve(),
+            seven_zip=Path(resolved).resolve(),
             out_disk=out_disk,
             out_layout=out_layout,
             repo=repo,
@@ -110,6 +122,8 @@ def cmd_build(args: argparse.Namespace) -> None:
         pin_path=args.pin,
         fsck_erofs=args.fsck_erofs,
         mkfs_erofs=args.mkfs_erofs,
+        emulator=args.emulator,
+        seven_zip=args.seven_zip,
         repo=args.repo.resolve(),
     )
     print(f"built GApps artifact: {out}")
@@ -183,6 +197,8 @@ def main(argv: list[str] | None = None) -> None:
     build_p.add_argument("--pin", type=Path, default=gapps_image.PIN_PATH)
     build_p.add_argument("--fsck-erofs", type=Path, default=None)
     build_p.add_argument("--mkfs-erofs", type=Path, default=None)
+    build_p.add_argument("--emulator", type=Path, help="Android 17 launcher for offline ART (default: macos-android17)")
+    build_p.add_argument("--seven-zip", type=Path, help="7zz executable for GPT and Ext extraction")
     build_p.add_argument("--repo", type=Path, default=gapps_image.REPO_ROOT)
     build_p.set_defaults(func=cmd_build)
 

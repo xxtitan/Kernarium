@@ -75,6 +75,7 @@ excluded	android/lineage-24/tools/ksu-boot.py	builds the separate KernelSU artif
 excluded	android/lineage-24/tools/ksu_image.py	formats and checks of the separate KernelSU artifact
 excluded	android/lineage-24/tools/verify-ksu-boot.py	verifier
 excluded	android/lineage-24/tools/gapps-system.py	builds the separate MindTheGapps companion artifact beside the release
+excluded	android/lineage-24/tools/gapps_art.py	precompiles the separate MindTheGapps companion artifact
 excluded	android/lineage-24/tools/gapps_image.py	formats and checks of the separate MindTheGapps companion artifact
 excluded	android/lineage-24/tools/verify-gapps-system.py	verifier
 excluded	android/lineage-24/tools/verify-lineage-recovery.py	verifier

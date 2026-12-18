@@ -446,7 +446,9 @@ The product uses software KeyMint/gatekeeper, enforcing SELinux, no
 
 ### Boot, memory and time
 
-- First boot compiles nothing (`tools/precompile-first-boot-apps.py`).
+- The stock image ships first-boot ART artifacts from
+  `tools/precompile-first-boot-apps.py`. The [GApps companion](#root-files)
+  prepares its own additions with the same release's ART Service.
 - Boot animation is disabled; RCU grace periods stay expedited until
   `sys.boot_completed`.
 - Launchers set `androidboot.hw_timeout_multiplier` from vCPU count (3 at 6+,
@@ -715,6 +717,17 @@ carries the device identity of
 allows only device identity keys there and refuses a security patch older than
 the release's. The system partition's `ro.system.build.*` keep the release's
 values, because Android detects a system update from the partition fingerprints.
+
+`tools/gapps-system.py build` uses the `macos-android17` launcher and 7-Zip
+with GPT and Ext support. It boots a disposable disk offline and packages
+only the first-boot `verify` pairs for Play Services, Play Store and Partner
+Setup. The APKs keep their original signatures. A read-only OverlayFS mount
+at `/system/framework/oat/arm64` exposes the Play Services APEX pair before
+ART starts, with the stock directory taking precedence.
+
+Qualify the staged image with a fresh data disk. Check its first-boot Android
+log with `tools/verify-gapps-system.py --system DIR --first-boot-log FILE`.
+The three packages must use their image artifacts and skip dexopt.
 
 ### Superseded releases
 
