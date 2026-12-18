@@ -453,7 +453,8 @@ public enum InstanceRules {
                 return InstanceDecision(.restore, "The data the update started from is put back.")
             }
             if flags.retry {
-                guard release.releaseID == pending.toReleaseID, dataDiskExists else {
+                guard release.releaseID == pending.toReleaseID, release.systemDiskSHA256 == state.systemDiskSHA256,
+                      dataDiskExists else {
                     return InstanceDecision(.refuseConflict, "A retry starts the system whose update did not complete.")
                 }
                 return InstanceDecision(.retry, "The update starts again, its snapshot kept.")
@@ -482,6 +483,13 @@ public enum InstanceRules {
             return InstanceDecision(.create, "The guest has no data disk.")
         }
         if release.releaseID == state.releaseID {
+            // The signed r39 base is unchanged. Only its two reviewed GApps disks form an upgrade.
+            if !release.isUnsignedProof, release.releaseID == "20261214-los24-r39",
+               release.buildNumber == 72, state.buildNumber == 72, release.dataLayout == 1, state.dataLayout == 1,
+               state.systemDiskSHA256 == "13d4d7444f57d825fd6b22f0484c662d9dcab18f3859f02a2e5861733d7df20f",
+               release.systemDiskSHA256 == "46694a420b7155611dfa0248d7f9229fef00914cffb6cdab437093d12ceb5be5" {
+                return InstanceDecision(.update, "Update the GApps companion on the same Android build.")
+            }
             if release.systemDiskSHA256 != state.systemDiskSHA256 {
                 return InstanceDecision(.refuseConflict, "One system release names two system disks.")
             }

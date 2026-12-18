@@ -7,6 +7,68 @@
   },
   "cases": [
     {
+      "name": "r39 GApps upgrades to the ART companion with a snapshot",
+      "instance": {
+        "release_id": "20261214-los24-r39",
+        "build_number": 72,
+        "system_disk_sha256": "13d4d7444f57d825fd6b22f0484c662d9dcab18f3859f02a2e5861733d7df20f",
+        "data_layout": 1,
+        "pending_to_release_id": null
+      },
+      "data_disk": true,
+      "snapshot": false,
+      "release": {
+        "release_id": "20261214-los24-r39",
+        "build_number": 72,
+        "system_disk_sha256": "46694a420b7155611dfa0248d7f9229fef00914cffb6cdab437093d12ceb5be5",
+        "data_layout": 1
+      },
+      "flags": [],
+      "expect": "update"
+    },
+    {
+      "name": "r39 GApps cannot revert to the prior companion",
+      "instance": {
+        "release_id": "20261214-los24-r39",
+        "build_number": 72,
+        "system_disk_sha256": "46694a420b7155611dfa0248d7f9229fef00914cffb6cdab437093d12ceb5be5",
+        "data_layout": 1,
+        "pending_to_release_id": null
+      },
+      "data_disk": true,
+      "snapshot": false,
+      "release": {
+        "release_id": "20261214-los24-r39",
+        "build_number": 72,
+        "system_disk_sha256": "13d4d7444f57d825fd6b22f0484c662d9dcab18f3859f02a2e5861733d7df20f",
+        "data_layout": 1
+      },
+      "flags": [],
+      "expect": "refuse_conflict"
+    },
+    {
+      "name": "a pending r39 update cannot retry with a different companion",
+      "instance": {
+        "release_id": "20261214-los24-r39",
+        "build_number": 72,
+        "system_disk_sha256": "13d4d7444f57d825fd6b22f0484c662d9dcab18f3859f02a2e5861733d7df20f",
+        "data_layout": 1,
+        "pending_to_release_id": "20261214-los24-r39"
+      },
+      "data_disk": true,
+      "snapshot": true,
+      "release": {
+        "release_id": "20261214-los24-r39",
+        "build_number": 72,
+        "system_disk_sha256": "46694a420b7155611dfa0248d7f9229fef00914cffb6cdab437093d12ceb5be5",
+        "data_layout": 1
+      },
+      "flags": [
+        "retry"
+      ],
+      "expect": "refuse_conflict"
+    },
+    {
       "name": "a new instance is created",
       "instance": null,
       "data_disk": false,

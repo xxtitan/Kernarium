@@ -106,7 +106,7 @@ extension InstanceRules {
             guard let pending = state?.pendingUpdate else { return .blocked(.mismatch) }
             return .unfinishedUpdate(
                 to: pending.toReleaseID,
-                canRetry: release.releaseID == pending.toReleaseID && dataDiskExists,
+                canRetry: release.releaseID == pending.toReleaseID && release.systemDiskSHA256 == state?.systemDiskSHA256 && dataDiskExists,
                 canRestore: snapshotExists
             )
         case .reset: return .firstStart

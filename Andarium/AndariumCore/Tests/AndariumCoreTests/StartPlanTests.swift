@@ -83,6 +83,9 @@ struct StartPlanTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let files = try unfinishedUpdate(in: directory)
         #expect(files.startPlan(for: r2) == .unfinishedUpdate(to: "r2", canRetry: true, canRestore: true))
+        var otherDisk = r2
+        otherDisk.systemDiskSHA256 = String(repeating: "f", count: 64)
+        #expect(files.startPlan(for: otherDisk) == .unfinishedUpdate(to: "r2", canRetry: false, canRestore: true))
         // A newer build restores the data and updates directly, without
         // needing the intermediate release to finish first.
         #expect(files.startPlan(for: r3) == .update(from: "r1", to: "r3"))

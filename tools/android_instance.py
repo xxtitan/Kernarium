@@ -370,7 +370,11 @@ def decide(
                 return Decision("refuse_conflict", "the update's snapshot is missing")
             return Decision("restore", "the data the update started from is put back")
         if flags.retry:
-            if release.release_id != pending["to_release_id"] or not data_disk_exists:
+            if (
+                release.release_id != pending["to_release_id"]
+                or release.system_disk_sha256 != state.system_disk_sha256
+                or not data_disk_exists
+            ):
                 return Decision(
                     "refuse_conflict",
                     "a retry boots the release whose update did not complete",
@@ -398,6 +402,15 @@ def decide(
     if not data_disk_exists:
         return Decision("create", "the instance has no data disk")
     if release.release_id == state.release_id:
+        # The signed r39 base is unchanged. Only its two reviewed GApps disks form an upgrade.
+        if (
+            release.release_id == "20261214-los24-r39"
+            and release.build_number == state.build_number == 72
+            and release.data_layout == state.data_layout == 1
+            and state.system_disk_sha256 == "13d4d7444f57d825fd6b22f0484c662d9dcab18f3859f02a2e5861733d7df20f"
+            and release.system_disk_sha256 == "46694a420b7155611dfa0248d7f9229fef00914cffb6cdab437093d12ceb5be5"
+        ):
+            return Decision("update", "update the GApps companion on the same Android build")
         if release.system_disk_sha256 != state.system_disk_sha256:
             return Decision("refuse_conflict", "one release id names two system disks")
         return Decision("boot", "the release the data disk was last started with")

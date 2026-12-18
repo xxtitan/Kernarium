@@ -783,11 +783,12 @@ in `legacy_build_numbers`, which sorts older than all others):
 | Case | Action |
 | --- | --- |
 | no instance | create it; host creates `data.img`, guest formats on first boot |
-| same release | start |
+| same release and disk | start |
+| r39 GApps to its pinned ART companion on build 72 | snapshot and update, retaining the signed base |
 | newer build, same `data_layout` | APFS-clone snapshot, record pending update, start |
 | newer build, newer `data_layout` | snapshot, run registered migration (none yet), start |
 | older build | refuse (Android data does not downgrade) |
-| same build with different release/system disk, or `data.img` without `instance.json` | refuse |
+| any other same build with different release/system disk, or `data.img` without `instance.json` | refuse |
 | unfinished update, same build | retry keeping snapshot, restore, or reset |
 | unfinished update, newer build | restore pre-update snapshot, then update directly |
 
