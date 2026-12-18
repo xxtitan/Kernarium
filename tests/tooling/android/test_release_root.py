@@ -396,6 +396,64 @@ class InstallerPathTests(unittest.TestCase):
             load_installer().main()
         self.assertTrue((destination / fixture.name / "root/init_boot-magisk.img").is_file())
 
+    def test_a_companion_conflict_or_publish_failure_leaves_the_install_retryable(self) -> None:
+        fixture = ReleaseFixture(Path(tempfile.mkdtemp(dir=self.directory)))
+        install = self.directory / "install"
+        source = self.directory / "companions"
+        source.mkdir()
+        (source / "manifest.json").write_bytes(b"new")
+        release = install / "releases" / fixture.name
+        ksu = install / "ksu" / fixture.name
+        gapps = install / "gapps" / fixture.name
+        gapps.mkdir(parents=True)
+        (gapps / "manifest.json").write_bytes(b"existing")
+        arguments = [
+            "install-release.py",
+            "--source",
+            str(fixture.release),
+            "--destination-root",
+            str(release.parent),
+            "--acceptance",
+            str(fixture.acceptance),
+            "--ksu-artifact",
+            str(source),
+            "--gapps-artifact",
+            str(source),
+        ]
+        installer = load_installer()
+        replace = os.replace
+
+        def fail_on_release(staged, destination):
+            if destination == release:
+                raise OSError("cannot publish release")
+            replace(staged, destination)
+
+        with (
+            tools_stubbed(),
+            mock.patch.object(sys, "argv", arguments),
+            mock.patch.object(installer.ksu_image, "verify_against_release"),
+            mock.patch.object(installer.gapps_image, "verify_against_release"),
+        ):
+            with self.assertRaisesRegex(SystemExit, "GApps artifact is already installed"):
+                installer.main()
+            self.assertEqual((gapps / "manifest.json").read_bytes(), b"existing")
+            self.assertFalse(ksu.exists())
+            self.assertFalse(release.exists())
+
+            shutil.rmtree(gapps)
+            with (
+                mock.patch.object(os, "replace", fail_on_release),
+                self.assertRaisesRegex(OSError, "cannot publish release"),
+            ):
+                installer.main()
+            for directory in (ksu, gapps, release):
+                self.assertEqual(list(directory.parent.iterdir()), [])
+
+            installer.main()
+            self.assertTrue((release / "release-manifest.json").is_file())
+            for directory in (ksu, gapps):
+                self.assertEqual((directory / "manifest.json").read_bytes(), b"new")
+
     def test_a_patched_image_that_does_not_verify_is_not_installed(self) -> None:
         fixture = ReleaseFixture(Path(tempfile.mkdtemp(dir=self.directory)))
         self.replace(fixture, "init_boot-magisk.img", fixture.synthetic.stock_image)

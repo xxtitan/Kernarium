@@ -3,15 +3,15 @@
 
 from __future__ import annotations
 
-__import__("sys").dont_write_bytecode = True
-
 import argparse
 import os
 import shutil
 import sys
 import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools/aot"))
 
@@ -41,6 +41,36 @@ def copy_declared(source: Path, staging: Path, manifest: dict) -> None:
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source_path, destination, follow_symlinks=False)
         shutil.copymode(source_path, destination, follow_symlinks=False)
+
+
+def stage_companion(
+    source: Path, staging: Path, release: Path, release_id: str, label: str, module, id_key: str
+) -> None:
+    def error(message: str):
+        fail(f"{label}: {message}")
+
+    descriptor = module.REPO_ROOT / module.ACCEPTED_DESCRIPTOR
+    accepted = None
+    if descriptor.is_file():
+        candidate = module.read_accepted(descriptor, error)
+        if candidate[id_key] == release_id:
+            accepted = candidate
+    module.verify_against_release(source, release, error, accepted=accepted)
+    staging.mkdir()
+    for item in source.iterdir():
+        shutil.copy(item, staging / item.name, follow_symlinks=False)
+    module.verify_against_release(staging, release, error, accepted=accepted)
+
+
+def publish(staged: dict[str, Path], destinations: dict[str, Path]) -> None:
+    """Publish the release last and return earlier moves to staging on failure."""
+    with ExitStack() as rollback:
+        for label, destination in destinations.items():
+            os.replace(staged[label], destination)
+            rollback.callback(os.replace, destination, staged[label])
+        rollback.pop_all()
+    for label, destination in destinations.items():
+        print(f"installed {label}: {destination}")
 
 
 def main() -> None:
@@ -137,138 +167,75 @@ def main() -> None:
         acceptance = (Path.cwd() / acceptance).resolve()
 
     manifest = verify_release(source, android_root, acceptance_path=acceptance)
-    aot_artifact = None
-    aot_accepted = None
+    name = manifest["directory_name"]
+    destinations = {}
     if args.aot_artifact is not None:
-        aot_artifact = args.aot_artifact
-        if not aot_artifact.is_absolute():
-            aot_artifact = (Path.cwd() / aot_artifact).resolve()
-        # An accepted descriptor that names this release selects its artifact.
-        accepted = android_root / "metadata/accepted-aot.env"
-        try:
-            if (
-                accepted.is_file()
-                and release_artifact.read_accepted(accepted)["LINEAGE24_ACCEPTED_AOT_RELEASE_ID"]
-                == manifest["release_id"]
-            ):
-                aot_accepted = accepted
-            release_artifact.verify(
-                aot_artifact, repo=outer_root, release=source, accepted=aot_accepted
-            )
-        except release_artifact.ArtifactError as error:
-            fail(f"AOT artifact: {error}")
-    ksu_artifact = None
-    ksu_accepted = None
+        destinations["AOT artifact"] = destination_root.parent / "aot" / name
     if args.ksu_artifact is not None:
-        ksu_artifact = args.ksu_artifact
-        if not ksu_artifact.is_absolute():
-            ksu_artifact = (Path.cwd() / ksu_artifact).resolve()
-        accepted_ksu_path = android_root / "metadata/accepted-ksu.env"
-        if accepted_ksu_path.is_file():
-            candidate_ksu = ksu_image.read_accepted(accepted_ksu_path, lambda msg: fail(f"KernelSU artifact: {msg}"))
-            if candidate_ksu["LINEAGE24_ACCEPTED_KSU_RELEASE_ID"] == manifest["release_id"]:
-                ksu_accepted = candidate_ksu
-        ksu_image.verify_against_release(
-            ksu_artifact, source, lambda msg: fail(f"KernelSU artifact: {msg}"), accepted=ksu_accepted
-        )
-    gapps_artifact = None
-    gapps_accepted = None
+        destinations["KernelSU artifact"] = destination_root.parent / "ksu" / name
     if args.gapps_artifact is not None:
-        gapps_artifact = args.gapps_artifact
-        if not gapps_artifact.is_absolute():
-            gapps_artifact = (Path.cwd() / gapps_artifact).resolve()
-        accepted_gapps_path = android_root / "metadata/accepted-gapps.env"
-        if accepted_gapps_path.is_file():
-            candidate_gapps = gapps_image.read_accepted(
-                accepted_gapps_path, lambda msg: fail(f"GApps artifact: {msg}")
-            )
-            if candidate_gapps["LINEAGE24_ACCEPTED_GAPPS_RELEASE_ID"] == manifest["release_id"]:
-                gapps_accepted = candidate_gapps
-        gapps_image.verify_against_release(
-            gapps_artifact, source, lambda msg: fail(f"GApps artifact: {msg}"), accepted=gapps_accepted
-        )
-    destination_root.mkdir(parents=True, exist_ok=True)
-    if destination_root.is_symlink():
-        fail("destination root must not be a symlink")
-    destination = destination_root / manifest["directory_name"]
-    if destination.exists() or destination.is_symlink():
-        fail("accepted release is already installed")
+        destinations["GApps artifact"] = destination_root.parent / "gapps" / name
+    destinations["Android release"] = destination_root / name
+    for label, destination in destinations.items():
+        if destination.parent.is_symlink():
+            fail(f"{label} destination root must not be a symlink")
+        if os.path.lexists(destination):
+            fail(f"{label} is already installed")
 
-    staging_parent = Path(
-        tempfile.mkdtemp(prefix=f".{manifest['directory_name']}.", dir=destination_root)
-    )
-    staging_path = staging_parent / manifest["directory_name"]
-    staging_path.mkdir()
-    try:
-        copy_declared(source, staging_path, manifest)
-        verify_release(staging_path, android_root, acceptance_path=acceptance)
-        os.replace(staging_path, destination)
-        staging_parent.rmdir()
-    except BaseException:
-        shutil.rmtree(staging_parent, ignore_errors=True)
-        raise
-
-    print(f"installed Android release: {destination}")
-    if aot_artifact is not None:
-        try:
-            installed = release_artifact.install(
-                aot_artifact,
-                destination,
-                destination_root.parent / "aot",
-                repo=outer_root,
-                accepted=aot_accepted,
+    with ExitStack() as scratch:
+        staged = {}
+        for label, destination in destinations.items():
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            parent = scratch.enter_context(
+                tempfile.TemporaryDirectory(prefix=f".{name}.", dir=destination.parent)
             )
-        except release_artifact.ArtifactError as error:
-            fail(f"AOT artifact: {error}")
-        print(f"installed AOT artifact: {installed}")
-    if ksu_artifact is not None:
-        ksu_root = destination_root.parent / "ksu"
-        ksu_root.mkdir(parents=True, exist_ok=True)
-        if ksu_root.is_symlink():
-            fail("KernelSU destination root must not be a symlink")
-        ksu_dest = ksu_root / manifest["directory_name"]
-        if ksu_dest.exists() or ksu_dest.is_symlink():
-            fail("KernelSU artifact is already installed")
-        ksu_parent = Path(tempfile.mkdtemp(prefix=f".{manifest['directory_name']}.", dir=ksu_root))
-        ksu_stage = ksu_parent / manifest["directory_name"]
-        ksu_stage.mkdir()
-        try:
-            for item in sorted(ksu_artifact.iterdir()):
-                shutil.copyfile(item, ksu_stage / item.name, follow_symlinks=False)
-                shutil.copymode(item, ksu_stage / item.name, follow_symlinks=False)
-            ksu_image.verify_against_release(
-                ksu_stage, destination, lambda msg: fail(f"KernelSU artifact: {msg}"), accepted=ksu_accepted
+            staged[label] = Path(parent) / name
+        release = staged["Android release"]
+        release.mkdir()
+        copy_declared(source, release, manifest)
+        verify_release(release, android_root, acceptance_path=acceptance)
+        if args.aot_artifact is not None:
+            accepted = android_root / "metadata/accepted-aot.env"
+            try:
+                aot_accepted = None
+                if (
+                    accepted.is_file()
+                    and release_artifact.read_accepted(accepted)[
+                        "LINEAGE24_ACCEPTED_AOT_RELEASE_ID"
+                    ]
+                    == manifest["release_id"]
+                ):
+                    aot_accepted = accepted
+                release_artifact.install(
+                    args.aot_artifact,
+                    release,
+                    staged["AOT artifact"].parent,
+                    repo=outer_root,
+                    accepted=aot_accepted,
+                )
+            except release_artifact.ArtifactError as error:
+                fail(f"AOT artifact: {error}")
+        if args.ksu_artifact is not None:
+            stage_companion(
+                args.ksu_artifact,
+                staged["KernelSU artifact"],
+                release,
+                manifest["release_id"],
+                "KernelSU artifact",
+                ksu_image,
+                "LINEAGE24_ACCEPTED_KSU_RELEASE_ID",
             )
-            os.replace(ksu_stage, ksu_dest)
-            ksu_parent.rmdir()
-        except BaseException:
-            shutil.rmtree(ksu_parent, ignore_errors=True)
-            raise
-        print(f"installed KernelSU artifact: {ksu_dest}")
-    if gapps_artifact is not None:
-        gapps_root = destination_root.parent / "gapps"
-        gapps_root.mkdir(parents=True, exist_ok=True)
-        if gapps_root.is_symlink():
-            fail("GApps destination root must not be a symlink")
-        gapps_dest = gapps_root / manifest["directory_name"]
-        if gapps_dest.exists() or gapps_dest.is_symlink():
-            fail("GApps artifact is already installed")
-        gapps_parent = Path(tempfile.mkdtemp(prefix=f".{manifest['directory_name']}.", dir=gapps_root))
-        gapps_stage = gapps_parent / manifest["directory_name"]
-        gapps_stage.mkdir()
-        try:
-            for item in sorted(gapps_artifact.iterdir()):
-                shutil.copyfile(item, gapps_stage / item.name, follow_symlinks=False)
-                shutil.copymode(item, gapps_stage / item.name, follow_symlinks=False)
-            gapps_image.verify_against_release(
-                gapps_stage, destination, lambda msg: fail(f"GApps artifact: {msg}"), accepted=gapps_accepted
+        if args.gapps_artifact is not None:
+            stage_companion(
+                args.gapps_artifact,
+                staged["GApps artifact"],
+                release,
+                manifest["release_id"],
+                "GApps artifact",
+                gapps_image,
+                "LINEAGE24_ACCEPTED_GAPPS_RELEASE_ID",
             )
-            os.replace(gapps_stage, gapps_dest)
-            gapps_parent.rmdir()
-        except BaseException:
-            shutil.rmtree(gapps_parent, ignore_errors=True)
-            raise
-        print(f"installed GApps artifact: {gapps_dest}")
+        publish(staged, destinations)
 
 
 if __name__ == "__main__":

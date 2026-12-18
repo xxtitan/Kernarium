@@ -647,9 +647,10 @@ android/lineage-24/tools/install-release.py \
   --source /absolute/local/path/to/release
 ```
 
-The installer validates hashes and installs atomically under
-`.build/android/releases` without replacing existing releases; `--aot-artifact`
-also validates and installs the AOT artifact under `.build/android/aot`
+The installer checks all destinations and verifies each staged copy. It publishes
+the requested companions before the release under `.build/android/releases`,
+rolling back those moves if publication fails. Existing installations are preserved.
+`--aot-artifact` installs the AOT artifact under `.build/android/aot`
 (accepted in `metadata/accepted-aot.env`, with
 `LINEAGE24_ACCEPTED_AOT_ARCHIVES` gating Release archiving).
 `--print-acceptance` prints the acceptance descriptor. Apple CMake never
