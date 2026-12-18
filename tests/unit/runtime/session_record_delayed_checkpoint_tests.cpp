@@ -25,7 +25,6 @@
 #include <cstdlib>
 #include <dlfcn.h>
 #include <exception>
-#include <mutex>
 #include <fcntl.h>
 #include <string>
 #include <thread>
@@ -358,21 +357,23 @@ void a_reader_never_sees_two_states()
 	require(uml::runtime::begin_session_record(path, console.arguments()));
 	std::atomic<bool> stop{false};
 	std::atomic<unsigned> reads{0};
-	std::mutex mutex;
 	std::string problem;
 	std::thread reader{[&] {
 		while (!stop.load(std::memory_order_acquire)) {
 			const std::string problem_now =
 				state_problem(read_file_once(path));
 			reads.fetch_add(1);
-			if (!problem_now.empty()) {
-				const std::lock_guard<std::mutex> lock{mutex};
-				if (problem.empty())
-					problem = problem_now;
-			}
+			if (problem.empty() && !problem_now.empty())
+				problem = problem_now;
 		}
 	}};
-	for (int round = 0; round < 60; ++round) {
+	/* Keep the writer active for at least 60 sessions and 101 concurrent
+	 * reads. Instrumentation can slow the reader more than the writer. */
+	constexpr unsigned minimum_reads = 101;
+	const auto deadline = std::chrono::steady_clock::now() + 5s;
+	for (int round = 0; round < 60 ||
+	     (reads.load() < minimum_reads && std::chrono::steady_clock::now() < deadline);
+	     ++round) {
 		uml::runtime::reset_session_record();
 		uml::runtime::set_session_boot_facts(true, round);
 		require(uml::runtime::begin_session_record(path,
@@ -390,11 +391,9 @@ void a_reader_never_sees_two_states()
 	}
 	stop.store(true, std::memory_order_release);
 	reader.join();
-	{
-		const std::lock_guard<std::mutex> lock{mutex};
-		require(problem.empty(), "a reader saw " + problem);
-	}
-	require(reads.load() > 100, "the reader did not run");
+	require(problem.empty(), "a reader saw " + problem);
+	require(reads.load() >= minimum_reads,
+		"too few concurrent reads: " + std::to_string(reads.load()));
 	uml::runtime::reset_session_record();
 }
 
