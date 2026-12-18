@@ -22,9 +22,10 @@ cannot stand in for, so a runtime built without the JIT fails its packaging.
 
 The check fails closed. nm lists every architecture of a universal file, and
 each must meet the scope. A symlink to a directory or to a binary, a thin
-archive, an ELF object and a WebAssembly module are failures with their path,
-not skipped files; LLVM bitcode and universal files with 64-bit offsets are
-read like any other binary.
+archive, an unrecognized ELF object and a WebAssembly module are failures with
+their path. Only Andarium's pinned Android companion may carry its declared
+AArch64 guest executable. LLVM bitcode and universal files with 64-bit offsets
+are read like any other binary.
 
 --x86-64-runtime takes the XCFramework of the x86_64 runtime and applies the
 two rules to its slices, and only to the runtime executable that the framework
@@ -51,8 +52,6 @@ from __future__ import annotations
 __import__("sys").dont_write_bytecode = True
 
 import argparse
-import hashlib
-import json
 import re
 import subprocess
 import sys
@@ -141,40 +140,29 @@ def binaries(root: Path) -> tuple[list[Path], list[str]]:
 
 
 def is_verified_ksu_guest_elf(root: Path, path: Path) -> bool:
-    """Whether PATH is the Android guest ksu_susfs AArch64 ELF declared and
-    digest-verified by andarium-system/ksu/manifest.json, carrying no FEXCore."""
+    """Only the pinned guest executable belongs in Andarium's KernelSU directory."""
+    if path.parent != root / "andarium-system" / "ksu":
+        return False
+
+    # Framework packagers can run independently of the Android tools.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "android/lineage-24/tools"))
+    import ksu_image
+
     try:
-        relative = path.relative_to(root)
-    except ValueError:
+        pin = ksu_image.read_pin(ksu_image.PIN_PATH, ValueError)
+        if path.name != ksu_image.ksu_susfs_filename(pin.ksu_susfs_version):
+            return False
+        _, manifest, contents = ksu_image.check_ksu_directory(path.parent, ValueError, pin=pin)
+    except (OSError, ValueError):
         return False
-    if len(relative.parts) != 3 or relative.parts[:2] != ("andarium-system", "ksu"):
-        return False
-    manifest_path = root / "andarium-system" / "ksu" / "manifest.json"
-    if manifest_path.is_symlink() or not manifest_path.is_file():
-        return False
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        entry = manifest["ksu_susfs"]
-        declared_path = entry["path"]
-        declared_sha256 = entry["sha256"]
-        declared_size = entry["size"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
-    if declared_path != f"ksu/{relative.parts[2]}":
-        return False
-    if not isinstance(declared_size, int) or not isinstance(declared_sha256, str):
-        return False
-    data = path.read_bytes()
-    if len(data) != declared_size or len(data) < 20:
-        return False
+    data = contents[manifest["ksu_susfs"]["path"]]
     # 64-bit little-endian AArch64 ELF (EM_AARCH64 = 183).
-    if data[:6] != b"\x7fELF\x02\x01" or int.from_bytes(data[18:20], "little") != 183:
-        return False
-    if hashlib.sha256(data).hexdigest() != declared_sha256:
-        return False
-    if b"FEXCore" in data or any(marker in data for marker in MARKERS):
-        return False
-    return True
+    return (
+        data[:6] == b"\x7fELF\x02\x01"
+        and int.from_bytes(data[18:20], "little") == 183
+        and b"FEXCore" not in data
+        and not any(marker in data for marker in MARKERS)
+    )
 
 
 def hides_code(link: Path) -> bool:

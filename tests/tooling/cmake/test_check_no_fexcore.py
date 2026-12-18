@@ -8,6 +8,8 @@ from __future__ import annotations
 __import__("sys").dont_write_bytecode = True
 
 import argparse
+import hashlib
+import json
 import plistlib
 import re
 import shutil
@@ -502,6 +504,20 @@ def main() -> int:
         thin.write_bytes(b"!<thin>\n")
         elf = root / "elf.o"
         elf.write_bytes(b"\x7fELF\x02\x01\x01\x00" + bytes(56))
+        guest = app_with(root, "self-declared-guest", Clean=clean)
+        companion = guest / "andarium-system" / "ksu"
+        companion.mkdir(parents=True)
+        binary = companion / "ksu_susfs-v2.4.0-arm64"
+        data = b"\x7fELF\x02\x01" + bytes(12) + b"\xb7\x00" + bytes(44)
+        binary.write_bytes(data)
+        declaration = {
+            "path": f"ksu/{binary.name}",
+            "size": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }
+        (companion / "manifest.json").write_text(
+            json.dumps({"ksu_susfs": declaration}), encoding="utf-8"
+        )
         bitcode = compile_object(root, "bitcode", PLANTED, "arm64", "-flto")
         unreadable = {
             "thin": app_with(root, "thin", **{"Thin.a": thin, "Clean": clean}),
@@ -1508,6 +1524,12 @@ def main() -> int:
                 [unreadable["elf"]],
                 1,
                 "Elf.o: is an ELF object",
+            ),
+            (
+                "a guest manifest cannot authorize an unpinned ELF",
+                [guest],
+                1,
+                f"{binary.name}: is an ELF object",
             ),
             (
                 "bitcode object with FEXCore beside a clean binary",
