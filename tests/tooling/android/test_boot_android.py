@@ -727,6 +727,33 @@ class BootAndroidTests(unittest.TestCase):
                 any("android-data-gib" in argument for argument in popen.call_args.args[0])
             )
 
+    def test_a_second_launcher_cannot_reset_before_the_guest_opens_the_disk(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="android-launcher-") as temporary:
+            root = Path(temporary)
+            release = self.installed_release(root / "releases")
+            instance = root / "instance"
+            guest = self.Guest()
+            finish = guest.wait
+
+            def overlap() -> int:
+                data = instance / "data.img"
+                data.write_bytes(b"still starting")
+                result, _, start = self.run_main(
+                    root, release, instance, ["--reset", "--adb-port", "5556"]
+                )
+                status = finish()
+                self.assertEqual(result, 1)
+                start.assert_not_called()
+                self.assertEqual(data.read_bytes(), b"still starting")
+                return status
+
+            with mock.patch.object(guest, "wait", side_effect=overlap):
+                result, _, _ = self.run_main(root, release, instance, guest=guest, booted=False)
+            self.assertEqual(result, 0)
+            result, _, _ = self.run_main(root, release, instance, ["--reset"])
+            self.assertEqual(result, 0)
+            self.assertFalse((instance / "data.img").exists())
+
     def test_a_start_that_never_booted_or_died_is_not_complete(self) -> None:
         with tempfile.TemporaryDirectory(prefix="android-launcher-") as temporary:
             root = Path(temporary)
@@ -985,8 +1012,8 @@ class BootAndroidTests(unittest.TestCase):
                     mock.patch("builtins.print") as printed,
                     mock.patch.object(
                         boot_android.android_instance,
-                        "apply",
-                        side_effect=AssertionError("apply ran"),
+                        "start",
+                        side_effect=AssertionError("start ran"),
                     ),
                     mock.patch.object(
                         boot_android.android_instance,
@@ -1012,11 +1039,11 @@ class BootAndroidTests(unittest.TestCase):
 
                 # A real run never reaches the instance's files or the guest.
                 with mock.patch.object(
-                    boot_android.android_instance, "apply", side_effect=AssertionError("apply ran")
-                ) as apply:
+                    boot_android.android_instance, "start", side_effect=AssertionError("start ran")
+                ) as start:
                     result, _guest, popen = self.run_main(root, release, instance)
                 self.assertEqual(result, 1)
-                apply.assert_not_called()
+                start.assert_not_called()
                 popen.assert_not_called()
                 after = {entry.name: entry.read_bytes() for entry in instance.iterdir()}
                 self.assertEqual(after, before)

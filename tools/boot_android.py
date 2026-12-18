@@ -767,14 +767,57 @@ def plan_start(
     )
 
 
+def run_guest(
+    options: argparse.Namespace,
+    guest_command: list[str],
+    adb: Path,
+    serial: str,
+    instance: Path,
+    identity: android_instance.Release,
+) -> int:
+    guest = start_guest(guest_command)
+    booted = False
+    try:
+        install_shutdown_handlers()
+        wait_for_adb(adb, serial, guest, options.adb_timeout)
+        print(f"ADB connected: {adb} -s {serial} shell", file=sys.stderr)
+        # Recovery never publishes sys.boot_completed.
+        if options.boot_mode != "recovery":
+            booted = wait_for_boot_completed(adb, serial, guest, options.boot_timeout)
+            if booted:
+                print("Android reached sys.boot_completed.", file=sys.stderr)
+                # A pending update counts as applied from this moment, so
+                # whatever ends the run after it, the next release updates
+                # from this data rather than restoring the snapshot.
+                android_instance.booted(instance, identity)
+                if options.provision:
+                    provision_guest(adb, serial)
+            else:
+                print("Android did not reach sys.boot_completed.", file=sys.stderr)
+        # A guest that restarts itself (adb reboot, a power-menu restart,
+        # a tradefed reboot) boots again inside this process, on the same
+        # ADB serial, so one wait covers every boot until it powers off.
+        return guest.wait()
+    except KeyboardInterrupt:
+        return 130
+    except RequestedShutdown as shutdown:
+        return 128 + shutdown.signum
+    finally:
+        stop_guest(guest)
+        disconnect_adb(adb, serial)
+        print(f"ADB disconnected: {serial}", file=sys.stderr)
+        # Only a start that reached boot_completed and ended with the guest
+        # powering off or being stopped (status 0) is complete.
+        if booted and guest.returncode == 0:
+            android_instance.complete(instance, identity)
+            print("Instance start recorded as complete.", file=sys.stderr)
+
+
 def main(arguments: Sequence[str] | None = None) -> int:
     options = parse_arguments(arguments)
     try:
         release = release_path(options.release)
-        try:
-            identity = android_instance.read_release(release)
-        except android_instance.InstanceError as error:
-            raise LauncherError(str(error)) from error
+        identity = android_instance.read_release(release)
         instance = instance_path(options.instance)
         data_disk = instance / android_instance.DATA_DISK
         capacity = data_capacity(options, identity)
@@ -791,7 +834,6 @@ def main(arguments: Sequence[str] | None = None) -> int:
         commands: list[list[str]] = []
         if options.build:
             commands = build_commands(resolve_executable("cmake"))
-        guest_command = emulator_command(options, release, data_disk, options.emulator, capacity)
         serial = f"127.0.0.1:{options.adb_port}"
         if options.dry_run:
             print(f"instance {instance}: {decision.action} ({decision.reason})")
@@ -799,6 +841,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
                 return 1
             for command in commands:
                 print(shlex.join(command))
+            guest_command = emulator_command(
+                options, release, data_disk, options.emulator, capacity
+            )
             print(shlex.join(guest_command))
             print(shlex.join([str(adb), "connect", serial]))
             print(shlex.join([str(adb), "disconnect", serial]))
@@ -809,59 +854,21 @@ def main(arguments: Sequence[str] | None = None) -> int:
             subprocess.run(command, cwd=REPO_ROOT, check=True)
         emulator = resolve_executable(options.emulator)
         ensure_loopback_port_available(options.adb_port)
-        try:
-            android_instance.apply(instance, identity, decision)
-        except android_instance.InstanceError as error:
-            raise LauncherError(str(error)) from error
-        guest_command = emulator_command(options, release, data_disk, emulator, capacity)
-        disconnect_adb(adb, serial)
-        print(f"Booting accepted Android release {release.name}.", file=sys.stderr)
-        print(f"Instance {instance}: {decision.action}.", file=sys.stderr)
-        if options.display == "vnc":
-            print(
-                f"VNC display on 127.0.0.1:{options.vnc_port}; press Ctrl-C to stop the guest.",
-                file=sys.stderr,
-            )
-        elif options.display == "offscreen":
-            print("Windowless display; press Ctrl-C to stop the guest.", file=sys.stderr)
-        else:
-            print("Native Metal display; press Ctrl-C to stop the guest.", file=sys.stderr)
-        guest = start_guest(guest_command)
-        install_shutdown_handlers()
-        booted = False
-        try:
-            wait_for_adb(adb, serial, guest, options.adb_timeout)
-            print(f"ADB connected: {adb} -s {serial} shell", file=sys.stderr)
-            # Recovery never publishes sys.boot_completed.
-            if options.boot_mode != "recovery":
-                booted = wait_for_boot_completed(adb, serial, guest, options.boot_timeout)
-                if booted:
-                    print("Android reached sys.boot_completed.", file=sys.stderr)
-                    # A pending update counts as applied from this moment, so
-                    # whatever ends the run after it, the next release updates
-                    # from this data rather than restoring the snapshot.
-                    android_instance.booted(instance, identity)
-                    if options.provision:
-                        provision_guest(adb, serial)
-                else:
-                    print("Android did not reach sys.boot_completed.", file=sys.stderr)
-            # A guest that restarts itself (adb reboot, a power-menu restart,
-            # a tradefed reboot) boots again inside this process, on the same
-            # ADB serial, so one wait covers every boot until it powers off.
-            return guest.wait()
-        except KeyboardInterrupt:
-            return 130
-        except RequestedShutdown as shutdown:
-            return 128 + shutdown.signum
-        finally:
-            stop_guest(guest)
+        with android_instance.start(instance, identity, decision):
+            guest_command = emulator_command(options, release, data_disk, emulator, capacity)
             disconnect_adb(adb, serial)
-            print(f"ADB disconnected: {serial}", file=sys.stderr)
-            # Only a start that reached boot_completed and ended with the guest
-            # powering off or being stopped (status 0) is complete.
-            if booted and guest.returncode == 0:
-                android_instance.complete(instance, identity)
-                print("Instance start recorded as complete.", file=sys.stderr)
+            print(f"Booting accepted Android release {release.name}.", file=sys.stderr)
+            print(f"Instance {instance}: {decision.action}.", file=sys.stderr)
+            if options.display == "vnc":
+                print(
+                    f"VNC display on 127.0.0.1:{options.vnc_port}; press Ctrl-C to stop the guest.",
+                    file=sys.stderr,
+                )
+            elif options.display == "offscreen":
+                print("Windowless display; press Ctrl-C to stop the guest.", file=sys.stderr)
+            else:
+                print("Native Metal display; press Ctrl-C to stop the guest.", file=sys.stderr)
+            return run_guest(options, guest_command, adb, serial, instance, identity)
     except (
         LauncherError,
         android_instance.InstanceError,

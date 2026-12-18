@@ -10,7 +10,7 @@ see `installation_lock`), and `identity.json.bluetooth` beside it, the
 installation's Bluetooth address and salt, which goes the same way: every name
 that starts with `identity.json` is the installation's identity. A
 launcher decides before every start whether the release it carries may run on
-that disk (`decide`) and applies the decision (`apply`); the moment it sees the
+that disk (`decide`) and applies the decision (`start`); the moment it sees the
 guest reach `sys.boot_completed` it calls `booted`, which counts a pending
 update as applied, and after the guest has shut down cleanly it calls
 `complete`. The rules are those of
@@ -475,8 +475,7 @@ def _replace_with_clone(source: Path, destination: Path) -> None:
 # decision and write of the installation record, including snapshot removal.
 LOCK_FILE = "identity.lock"
 LOCK_SECONDS = 60.0
-# A restore can start the next update on the same thread. Opening the file
-# twice for flock would wait for our own lock.
+# Opening the file twice for flock on one thread would wait for our own lock.
 _HELD: set[tuple[int, str]] = set()
 
 
@@ -539,6 +538,46 @@ def _new_state(release: Release, when: str) -> State:
 MIGRATIONS: dict[tuple[int, int], Callable[[Path], None]] = {}
 
 
+@contextlib.contextmanager
+def _claim(path: Path, *, create: bool):
+    if not create and not path.is_file():
+        yield
+        return
+    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK
+    if create:
+        flags |= os.O_CREAT | os.O_NOFOLLOW
+    with os.fdopen(os.open(path, flags, 0o600), "rb") as file:
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise InstanceError(f"the Android instance is in use: {path}") from error
+        yield
+
+
+@contextlib.contextmanager
+def start(
+    instance: Path,
+    release: Release,
+    decision: Decision,
+    *,
+    now: Callable[[], datetime.datetime] | None = None,
+):
+    """Keep a launcher's claim from preparation through guest shutdown.
+    The emulator needs identity.lock itself when it prepares the disk."""
+    if decision.action.startswith("refuse"):
+        raise InstanceError(decision.reason)
+    with contextlib.ExitStack() as run:
+        with installation_lock(instance):
+            _refuse_locked(instance)
+            # On Darwin flock conflicts with UML's whole-disk F_OFD_SETLK.
+            # A guest started outside this launcher could otherwise keep
+            # writing the old inode after a reset or a snapshot restore.
+            with _claim(instance / DATA_DISK, create=False):
+                run.enter_context(_claim(instance / "run.lock", create=True))
+                state = _apply(instance, release, decision, now=now)
+        yield state
+
+
 def apply(
     instance: Path,
     release: Release,
@@ -546,21 +585,9 @@ def apply(
     *,
     now: Callable[[], datetime.datetime] | None = None,
 ) -> State:
-    """Carry out `decision` before the guest starts and return the new state.
-
-    Every step leaves the instance in a state `decide` handles: the snapshot
-    exists before instance.json records it, and instance.json is replaced
-    atomically. What creates, replaces or snapshots the data disk runs
-    under the installation's lock, so that it neither interleaves
-    with a start's preparation of the disk and its identity nor leaves an
-    identity that a start made meanwhile. The decision was made before the
-    lock was taken. Check it again under the lock: another start may have
-    made what this one would delete."""
-    if decision.action.startswith("refuse"):
-        raise InstanceError(decision.reason)
-    with installation_lock(instance):
-        _refuse_locked(instance)
-        return _apply(instance, release, decision, now=now)
+    """Apply a decision without keeping the instance for a guest session."""
+    with start(instance, release, decision, now=now) as state:
+        return state
 
 
 def _refuse_locked(instance: Path) -> None:
@@ -629,7 +656,9 @@ def _apply(
         snapshot.unlink()
         # The data is back; the release now decides afresh.
         again = decide(restored, True, False, release)
-        return apply(instance, release, again, now=now)
+        if again.action.startswith("refuse"):
+            raise InstanceError(again.reason)
+        return _apply(instance, release, again, now=now)
     name = snapshot_name(release.release_id)
     _replace_with_clone(data, instance / name)
     if action == "migrate":

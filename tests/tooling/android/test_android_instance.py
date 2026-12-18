@@ -676,6 +676,49 @@ class InstanceFiles(unittest.TestCase):
                 "a data disk that is gone",
             )
 
+    def test_a_failed_launch_releases_only_its_own_instance(self) -> None:
+        target = release()
+        create = android_instance.decide(None, False, False, target)
+        with tempfile.TemporaryDirectory(prefix="android-instance-") as temporary:
+            first = Path(temporary) / "first"
+            second = Path(temporary) / "second"
+            with android_instance.start(first, target, create):
+                with self.assertRaisesRegex(OSError, "launch failed"):
+                    with android_instance.start(second, target, create):
+                        raise OSError("launch failed")
+                self.apply(second, target)
+                with self.assertRaisesRegex(android_instance.InstanceError, "in use"):
+                    self.apply(first, target)
+            self.apply(first, target)
+
+    def test_a_running_guest_keeps_its_disk_and_rollback_point(self) -> None:
+        first = release("rel-a", build=100, sha="a" * 64)
+        second = release()
+        with tempfile.TemporaryDirectory(prefix="android-instance-") as temporary:
+            instance = Path(temporary)
+            self.apply(instance, first)
+            data = instance / "data.img"
+            data.write_bytes(b"original")
+            self.apply(instance, second)
+            data.write_bytes(b"updating")
+            pending = android_instance.read_state(instance)
+            snapshot = instance / android_instance.snapshot_name(second.release_id)
+
+            with data.open("r+b") as guest:
+                fcntl.flock(guest, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                for flags in ({"retry": True}, {"restore_snapshot": True}, {"reset": True}):
+                    with (
+                        self.subTest(flags=flags),
+                        self.assertRaisesRegex(android_instance.InstanceError, "in use"),
+                    ):
+                        self.apply(instance, second, **flags)
+                self.assertEqual(android_instance.read_state(instance), pending)
+                self.assertEqual(snapshot.read_bytes(), b"original")
+                guest.write(b"progress")
+            self.assertEqual(data.read_bytes(), b"progress")
+            self.apply(instance, first, restore_snapshot=True)
+            self.assertEqual(data.read_bytes(), b"original")
+
     def test_a_reset_waits_for_a_start_that_holds_the_installation(self) -> None:
         # A start prepares the data disk and makes its identity under the
         # installation's lock; a reset that interleaves would leave the identity

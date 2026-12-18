@@ -805,9 +805,11 @@ original build number and data layout must be valid before restoration.
 An update finishes at first `sys.boot_completed` for the recorded release ID
 and system disk SHA-256, clearing the pending record and deleting the APFS
 clone `data.img.pre-<release_id>` (volumes without APFS clones refuse
-updates). The macOS launcher holds the installation lock while
-changing the instance record and its snapshot, including at boot completion and
-shutdown. Future data layouts modify only the reserved gap, never moving `userdata`.
+updates). The macOS launcher holds `run.lock` from preparation through shutdown
+so only one session can use an instance. It requires an idle data disk
+before applying a start decision and holds the installation lock when changing
+the instance record or snapshot, including at boot completion and shutdown.
+Future data layouts modify only the reserved gap, never moving `userdata`.
 
 ## Apple consumers and guest bundles
 
