@@ -341,13 +341,13 @@
         {
           "kind": "script",
           "name": "Record the tested Android image",
-          "run-on-every-build": true,
           "input-paths": [
             "$(BUILT_PRODUCTS_DIR)/$(TEST_TARGET_NAME).app/andarium-system",
           ],
           "output-paths": [
             "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/AndroidImage.txt",
           ],
+          "run-on-every-build": true,
           "shell": "/bin/sh",
           "script": [
             "set -eu",
