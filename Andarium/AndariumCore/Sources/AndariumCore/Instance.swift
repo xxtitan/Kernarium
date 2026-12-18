@@ -89,9 +89,10 @@ public struct ReleaseIdentity: Equatable, Sendable {
             return value
         }
         func integer(_ value: Any?) -> Int? {
-            guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
-            let result = number.intValue
-            return result >= 1 ? result : nil
+            guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                !CFNumberIsFloatType(number), let result = Int(exactly: number), result > 0
+            else { return nil }
+            return result
         }
         let manifest = try object(manifest, "manifest")
         let layout = try object(layout, "partition layout")
@@ -120,11 +121,11 @@ public struct ReleaseIdentity: Equatable, Sendable {
     }
 
     static func releaseIDIsValid(_ id: String) -> Bool {
-        id.range(of: "^[a-z0-9][a-z0-9._-]{0,63}$", options: .regularExpression) != nil
+        id.range(of: #"^[a-z0-9][a-z0-9._-]{0,63}\z"#, options: .regularExpression) != nil
     }
 
     static func sha256IsValid(_ text: String) -> Bool {
-        text.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil
+        text.range(of: #"^[0-9a-f]{64}\z"#, options: .regularExpression) != nil
     }
 }
 
@@ -353,6 +354,16 @@ extension InstanceState: Codable {
             pendingUpdate: try values.decodeIfPresent(Pending.self, forKey: .pendingUpdate),
             isUnsignedProof: proof == true, keyStore: keyStore
         )
+        if let pendingUpdate {
+            guard ReleaseIdentity.releaseIDIsValid(pendingUpdate.toReleaseID),
+                pendingUpdate.snapshot == InstanceFiles.snapshotPrefix + pendingUpdate.toReleaseID
+            else { throw InstanceError.state("The update has an invalid snapshot name.") }
+        }
+    }
+
+    func matches(_ release: ReleaseIdentity) -> Bool {
+        releaseID == release.releaseID && systemDiskSHA256 == release.systemDiskSHA256
+            && isUnsignedProof == release.isUnsignedProof
     }
 
     /// The two optional fields are written as `null`, as the schema has them.
@@ -649,13 +660,20 @@ public struct InstanceFiles: Sendable {
         return try encoder.encode(value)
     }
 
+    func updateSnapshot(for state: InstanceState?) -> URL? {
+        guard let pending = state?.pendingUpdate else { return nil }
+        let url = directory.appendingPathComponent(pending.snapshot)
+        var status = Darwin.stat()
+        guard Darwin.lstat(url.path, &status) == 0, status.st_mode & S_IFMT == S_IFREG else { return nil }
+        return url
+    }
+
     /// The decision's inputs as the files have them.
     public func decide(for release: ReleaseIdentity, flags: InstanceFlags = InstanceFlags()) throws -> InstanceDecision {
         let state = try readState()
         let manager = FileManager.default
-        let snapshotExists = state?.pendingUpdate.map { manager.fileExists(atPath: directory.appendingPathComponent($0.snapshot).path) } ?? false
         return InstanceRules.decide(
-            state: state, dataDiskExists: manager.fileExists(atPath: data.path), snapshotExists: snapshotExists,
+            state: state, dataDiskExists: manager.fileExists(atPath: data.path), snapshotExists: updateSnapshot(for: state) != nil,
             release: release, flags: flags
         )
     }
@@ -779,7 +797,9 @@ public struct InstanceFiles: Sendable {
             guard let current = try readState(), let pending = current.pendingUpdate else {
                 throw InstanceError.refused("No update is pending.")
             }
-            let snapshot = directory.appendingPathComponent(pending.snapshot)
+            guard let snapshot = updateSnapshot(for: current) else {
+                throw InstanceError.refused("The update's snapshot is missing.")
+            }
             // The data it puts back may hold partial files of earlier runs.
             try PartialSweepLedger.markOwed(in: directory)
             try Self.clone(snapshot, to: data)
@@ -822,6 +842,9 @@ public struct InstanceFiles: Sendable {
         }
         guard var current = try readState() else { throw InstanceError.state("This virtual machine has no instance.json.") }
         if action == .boot || action == .retry {
+            guard current.matches(release) else {
+                throw InstanceError.refused("The system disk changed after the start was planned.")
+            }
             current.lastBooted = when
             try write(current)
             return current
@@ -873,6 +896,15 @@ public struct InstanceFiles: Sendable {
         try? FileManager.default.removeItem(at: copy)
     }
 
+    private func startedState(for release: ReleaseIdentity) throws -> InstanceState {
+        guard let current = try readState(), current.matches(release) else {
+            throw InstanceError.state("The virtual machine was not started with this system.")
+        }
+        try removeFinishedUpdateCopy(of: current)
+        try? FileManager.default.removeItem(at: firstBoot)
+        return current
+    }
+
     /// Records that a start of `release` reached `sys.boot_completed`. Call it
     /// at the moment the host first sees the guest boot. A pending update
     /// counts as applied from then on: it ends, its snapshot is deleted, and a
@@ -881,12 +913,7 @@ public struct InstanceFiles: Sendable {
     /// instance with no pending update is left as it is.
     @discardableResult
     public func booted(release: ReleaseIdentity) throws -> InstanceState {
-        guard var current = try readState(), current.releaseID == release.releaseID else {
-            throw InstanceError.state("The virtual machine was not started with this system.")
-        }
-        try removeFinishedUpdateCopy(of: current)
-        // Android booted: this was the guest's first boot, or it no longer is.
-        try? FileManager.default.removeItem(at: firstBoot)
+        var current = try startedState(for: release)
         // A start of a locked disk reaches here only with the host's keys: the
         // lock is no longer a first try.
         var changed = false
@@ -916,11 +943,7 @@ public struct InstanceFiles: Sendable {
     public func complete(
         release: ReleaseIdentity, now: Date = Date(), swept: InstanceState.KeyStoreRecord.Swept? = nil
     ) throws -> InstanceState {
-        guard var current = try readState(), current.releaseID == release.releaseID else {
-            throw InstanceError.state("The virtual machine was not started with this system.")
-        }
-        try removeFinishedUpdateCopy(of: current)
-        try? FileManager.default.removeItem(at: firstBoot)
+        var current = try startedState(for: release)
         let snapshot = current.pendingUpdate?.snapshot
         current.lastCompleted = InstanceState.Completed(
             releaseID: release.releaseID, buildIncremental: String(release.buildNumber), at: Self.timestamp(now)

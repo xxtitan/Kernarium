@@ -190,6 +190,12 @@ class State:
     def build_number(self) -> int:
         return int(self.build_incremental)
 
+    def matches(self, release: Release) -> bool:
+        return (
+            self.release_id == release.release_id
+            and self.system_disk_sha256 == release.system_disk_sha256
+        )
+
     def to_json(self) -> dict[str, Any]:
         return {
             "schema": SCHEMA,
@@ -253,6 +259,9 @@ def parse_state(document: Mapping[str, Any]) -> State:
     if pending is not None and (
         not isinstance(pending, dict)
         or set(pending) != {"to_release_id", "snapshot", "from"}
+        or not isinstance(pending["to_release_id"], str)
+        or RELEASE_ID_PATTERN.fullmatch(pending["to_release_id"]) is None
+        or pending["snapshot"] != snapshot_name(pending["to_release_id"])
         or not isinstance(pending["from"], dict)
         or set(pending["from"])
         != {
@@ -407,8 +416,10 @@ def decide(
             release.release_id == "20261214-los24-r39"
             and release.build_number == state.build_number == 72
             and release.data_layout == state.data_layout == 1
-            and state.system_disk_sha256 == "13d4d7444f57d825fd6b22f0484c662d9dcab18f3859f02a2e5861733d7df20f"
-            and release.system_disk_sha256 == "46694a420b7155611dfa0248d7f9229fef00914cffb6cdab437093d12ceb5be5"
+            and state.system_disk_sha256
+            == "13d4d7444f57d825fd6b22f0484c662d9dcab18f3859f02a2e5861733d7df20f"
+            and release.system_disk_sha256
+            == "46694a420b7155611dfa0248d7f9229fef00914cffb6cdab437093d12ceb5be5"
         ):
             return Decision("update", "update the GApps companion on the same Android build")
         if release.system_disk_sha256 != state.system_disk_sha256:
@@ -434,6 +445,13 @@ def decide(
 
 def snapshot_name(release_id: str) -> str:
     return SNAPSHOT_PREFIX + release_id
+
+
+def has_snapshot(instance: Path, state: State | None) -> bool:
+    if state is None or state.pending_update is None:
+        return False
+    snapshot = instance / state.pending_update["snapshot"]
+    return not snapshot.is_symlink() and snapshot.is_file()
 
 
 def clone_file(source: Path, destination: Path) -> None:
@@ -576,9 +594,7 @@ def _revalidate(instance: Path, decision: Decision) -> None:
             "(another start created it): start again"
         )
     if decision.action == "restore":
-        state = read_state(instance)
-        pending = None if state is None else state.pending_update
-        if pending is None or not (instance / pending["snapshot"]).is_file():
+        if not has_snapshot(instance, read_state(instance)):
             raise InstanceError(
                 "the unfinished update ended while this start waited for the installation: start again"
             )
@@ -634,11 +650,9 @@ def _apply(
         return state
     state = read_state(instance)
     assert state is not None
-    if action == "boot":
-        updated = State(**{**state.__dict__, "last_booted": when})
-        write_state(instance, updated)
-        return updated
-    if action == "retry":
+    if action in ("boot", "retry"):
+        if not state.matches(release):
+            raise InstanceError("the system disk changed after the start was planned")
         updated = State(**{**state.__dict__, "last_booted": when})
         write_state(instance, updated)
         return updated
@@ -687,6 +701,13 @@ def _apply(
     return updated
 
 
+def _started_state(instance: Path, release: Release) -> State:
+    state = read_state(instance)
+    if state is None or not state.matches(release):
+        raise InstanceError("the instance was not started with this release and system disk")
+    return state
+
+
 def booted(instance: Path, release: Release) -> State:
     """Record that a start of `release` reached boot_completed.
 
@@ -695,9 +716,7 @@ def booted(instance: Path, release: Release) -> State:
     newer release updates from the data as it is, with a snapshot of its own.
     Restoring the snapshot is for an update that never booted. An instance with
     no pending update is left as it is."""
-    state = read_state(instance)
-    if state is None or state.release_id != release.release_id:
-        raise InstanceError("the instance was not started with this release")
+    state = _started_state(instance, release)
     if state.pending_update is None:
         return state
     snapshot = state.pending_update["snapshot"]
@@ -716,9 +735,7 @@ def complete(
     """Record that `release` reached boot_completed and shut down cleanly
     (`last_completed`). A pending update that `booted` did not end is over: its
     snapshot is deleted."""
-    state = read_state(instance)
-    if state is None or state.release_id != release.release_id:
-        raise InstanceError("the instance was not started with this release")
+    state = _started_state(instance, release)
     snapshot = state.pending_update["snapshot"] if state.pending_update else None
     updated = State(
         **{

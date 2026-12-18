@@ -754,11 +754,10 @@ def plan_start(
         state = android_instance.read_state(instance)
     except android_instance.InstanceError as error:
         raise LauncherError(str(error)) from error
-    snapshot_exists = any(instance.glob(android_instance.SNAPSHOT_PREFIX + "*"))
     return android_instance.decide(
         state,
         data.is_file(),
-        snapshot_exists,
+        android_instance.has_snapshot(instance, state),
         release,
         android_instance.Flags(
             retry=options.retry,
@@ -785,7 +784,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
         if options.root:
             image = release / ROOT_IMAGES[options.root]
             if image.parent.is_symlink() or image.is_symlink() or not image.is_file():
-                raise LauncherError(f"the release has no regular {options.root} boot image: {image}")
+                raise LauncherError(
+                    f"the release has no regular {options.root} boot image: {image}"
+                )
         adb = resolve_executable(options.adb, sdk_fallback=True)
         commands: list[list[str]] = []
         if options.build:

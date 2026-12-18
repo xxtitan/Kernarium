@@ -192,8 +192,14 @@ class TransitionVectors(unittest.TestCase):
                 )
                 expect = case["expect"]
                 if case["event"] == "boot_completed" and expect == "refused":
-                    with self.assertRaises(android_instance.InstanceError):
-                        android_instance.booted(instance, target)
+                    for finish in (android_instance.booted, android_instance.complete):
+                        with self.assertRaises(android_instance.InstanceError):
+                            finish(instance, target)
+                        self.assertEqual(android_instance.read_state(instance), state)
+                        if case["snapshot"]:
+                            self.assertEqual(
+                                (instance / "data.img.pre-rel-b").read_bytes(), b"snapshot"
+                            )
                     continue
                 if case["event"] == "boot_completed":
                     android_instance.booted(instance, target)
@@ -212,7 +218,7 @@ class InstanceFiles(unittest.TestCase):
         decision = android_instance.decide(
             state,
             (instance / "data.img").is_file(),
-            any(instance.glob("data.img.pre-*")),
+            android_instance.has_snapshot(instance, state),
             target,
             android_instance.Flags(**flags),
         )
@@ -256,6 +262,19 @@ class InstanceFiles(unittest.TestCase):
             (instance / "instance.json").write_text("{", encoding="utf-8")
             with self.assertRaises(android_instance.InstanceError):
                 android_instance.read_state(instance)
+
+    def test_a_pending_update_can_only_name_its_own_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="android-instance-") as temporary:
+            instance = Path(temporary) / "instance"
+            self.apply(instance, release("rel-a", 100, "a" * 64))
+            (instance / "data.img").write_bytes(b"guest data")
+            target = release("rel-b", 200, "b" * 64)
+            _, state = self.apply(instance, target)
+            state.pending_update["snapshot"] = "data.img"
+            android_instance.write_state(instance, state)
+            with self.assertRaises(android_instance.InstanceError):
+                android_instance.booted(instance, target)
+            self.assertEqual((instance / "data.img").read_bytes(), b"guest data")
 
     def test_an_update_snapshots_with_a_clone_and_records_where_it_came_from(self) -> None:
         with tempfile.TemporaryDirectory(prefix="android-instance-") as temporary:
@@ -406,6 +425,11 @@ class InstanceFiles(unittest.TestCase):
             self.apply(instance, release("rel-b", 200, "b" * 64))
             (instance / "data.img").write_bytes(b"partially upgraded data")
             (instance / "data.img.pre-rel-b").unlink()
+            (instance / "data.img.pre-unrelated").write_bytes(b"other snapshot")
+            (instance / "data.img.pre-rel-b").symlink_to("data.img")
+            self.assertFalse(
+                android_instance.has_snapshot(instance, android_instance.read_state(instance))
+            )
             before = (instance / "instance.json").read_bytes()
             with self.assertRaises(android_instance.InstanceError):
                 self.apply(instance, release("rel-d", 10000, "d" * 64))

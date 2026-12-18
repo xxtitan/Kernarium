@@ -796,8 +796,9 @@ Andarium additionally isolates unsigned proof images (`acceptance=unsigned-proof
 instance record schema 2): they never update populated instances and instances
 they create never update to another system (Erase is the way out).
 
-An update finishes at first `sys.boot_completed`, clearing the pending record
-and deleting the APFS clone `data.img.pre-<release_id>` (volumes without APFS
+An update finishes at first `sys.boot_completed` for the recorded release ID
+and system disk SHA-256, clearing the pending record and deleting the APFS
+clone `data.img.pre-<release_id>` (volumes without APFS
 clones refuse updates). Future data layouts modify only the reserved gap, never
 moving `userdata`.
 

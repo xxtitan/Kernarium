@@ -1044,6 +1044,25 @@
       "expect": "refused"
     },
     {
+      "name": "a previous companion cannot complete an update with the same release ID",
+      "event": "boot_completed",
+      "instance": {
+        "release_id": "rel-b",
+        "build_number": 200,
+        "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "data_layout": 1,
+        "pending_to_release_id": "rel-b"
+      },
+      "snapshot": true,
+      "release": {
+        "release_id": "rel-b",
+        "build_number": 200,
+        "system_disk_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "data_layout": 1
+      },
+      "expect": "refused"
+    },
+    {
       "name": "boot_completed of an instance with no record is refused",
       "event": "boot_completed",
       "instance": null,

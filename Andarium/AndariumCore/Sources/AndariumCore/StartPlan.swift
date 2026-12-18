@@ -126,12 +126,9 @@ extension InstanceFiles {
             return nil
         }
         let manager = FileManager.default
-        let snapshotExists = recorded?.pendingUpdate.map {
-            manager.fileExists(atPath: directory.appendingPathComponent($0.snapshot).path)
-        } ?? false
         return InstanceRules.plan(
             state: recorded, dataDiskExists: manager.fileExists(atPath: data.path),
-            snapshotExists: snapshotExists, release: release
+            snapshotExists: updateSnapshot(for: recorded) != nil, release: release
         )
     }
 }

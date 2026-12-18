@@ -131,7 +131,7 @@ struct DecisionVectorTests {
 
     @Test func everyTransitionIsReproduced() throws {
         let transitions = try Self.document().transitions
-        #expect(transitions.count == 5)
+        #expect(transitions.count == 6)
         for transition in transitions {
             let root = try temporaryDirectory()
             defer { try? FileManager.default.removeItem(at: root) }
@@ -164,7 +164,13 @@ struct DecisionVectorTests {
                 layout: transition.release.dataLayout, sha: transition.release.systemDiskSHA256
             )
             if transition.refused {
+                let before = try files.readState()
                 #expect(throws: InstanceError.self, "\(transition.name)") { try files.booted(release: target) }
+                #expect(throws: InstanceError.self, "\(transition.name)") { try files.complete(release: target) }
+                #expect(try files.readState() == before)
+                if transition.snapshot {
+                    #expect(try Data(contentsOf: files.snapshot(for: "rel-b")) == Data("snapshot".utf8))
+                }
                 continue
             }
             if transition.event == "boot_completed" { try files.booted(release: target) }
@@ -273,6 +279,17 @@ struct InstanceFileTests {
         #expect(Set(object.keys) == InstanceState.keys)
         #expect(object["schema"] as? Int == 1)
         #expect(object["last_completed"] is NSNull && object["pending_update"] is NSNull)
+    }
+
+    @Test func aPendingUpdateCanOnlyNameItsOwnSnapshot() throws {
+        let (files, root, _) = try started()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = release()
+        var state = try files.apply(files.decide(for: target), release: target)
+        state.pendingUpdate?.snapshot = "data.img"
+        try files.write(state)
+        #expect(throws: InstanceError.self) { try files.booted(release: target) }
+        #expect(try Data(contentsOf: files.data) == Data("android data".utf8))
     }
 
     @Test func anUpdateSnapshotsTheDataAndCompletingItDeletesTheSnapshot() throws {
@@ -472,6 +489,8 @@ struct InstanceFileTests {
         try files.apply(try files.decide(for: second), release: second)
         try Data("partially upgraded data".utf8).write(to: files.data)
         try FileManager.default.removeItem(at: files.snapshot(for: "rel-b"))
+        try FileManager.default.createSymbolicLink(at: files.snapshot(for: "rel-b"), withDestinationURL: files.data)
+        #expect(files.startPlan(for: second) == .unfinishedUpdate(to: "rel-b", canRetry: true, canRestore: false))
         let state = try Data(contentsOf: files.state)
         let newer = release("rel-d", build: 10000, sha: String(repeating: "d", count: 64))
         let decision = try files.decide(for: newer)
@@ -587,6 +606,10 @@ struct InstanceFileTests {
         let identity = try ReleaseIdentity(manifest: Data(manifest.utf8), layout: Data(layout.utf8))
         #expect(identity.releaseID == "20261102-los24-r5" && identity.buildNumber == 1_793_463_711)
         #expect(identity.dataLayout == 1 && identity.minimumGiB == 4 && identity.defaultGiB == 8 && identity.maximumGiB == 64)
+        let fractional = manifest.replacingOccurrences(of: "1793463711", with: "72.1")
+        #expect(throws: InstanceError.self) { try ReleaseIdentity(manifest: Data(fractional.utf8), layout: Data(layout.utf8)) }
+        #expect(!ReleaseIdentity.releaseIDIsValid("rel-b\n"))
+        #expect(!ReleaseIdentity.sha256IsValid(String(repeating: "c", count: 64) + "\n"))
         // A manifest of an earlier schema has no build number.
         let old = #"{"release_id": "20261031-los24-r4", "android": {"fingerprint": "f"}}"#
         #expect(throws: InstanceError.self) { try ReleaseIdentity(manifest: Data(old.utf8), layout: Data(layout.utf8)) }
