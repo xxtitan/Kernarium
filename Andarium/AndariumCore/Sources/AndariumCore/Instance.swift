@@ -697,7 +697,8 @@ public struct InstanceFiles: Sendable {
     /// update's snapshot and the user's snapshots (`SnapshotStore`) share it.
     static func clone(_ source: URL, to destination: URL) throws {
         let temporary = destination.appendingPathExtension("tmp")
-        try? FileManager.default.removeItem(at: temporary)
+        // Clean up individual files only. A directory at a file path is never ours to erase.
+        unlink(temporary.path)
         do {
             try CloneFile.clone(source, to: temporary)
         } catch let failure as CloneFile.Failure {
@@ -705,7 +706,7 @@ public struct InstanceFiles: Sendable {
         }
         guard rename(temporary.path, destination.path) == 0 else {
             let message = String(cString: strerror(errno))
-            try? FileManager.default.removeItem(at: temporary)
+            unlink(temporary.path)
             throw InstanceError.cannotClone(message)
         }
     }
@@ -853,7 +854,7 @@ public struct InstanceFiles: Sendable {
             )
             restored.lastCompleted = current.lastCompleted
             try write(restored)
-            try? manager.removeItem(at: snapshot)
+            unlink(snapshot.path)
             // An explicit restore ends here. A newer release plans its update from the restored data.
             if action == .restore { return restored }
             return try apply(decide(for: release), release: release, now: now)
@@ -897,7 +898,7 @@ public struct InstanceFiles: Sendable {
         // A name that is there without being followed: a link to nothing is there.
         guard (try? FileManager.default.attributesOfItem(atPath: copy.path)) != nil else { return }
         try io.flush(directory)
-        try? FileManager.default.removeItem(at: copy)
+        unlink(copy.path)
     }
 
     private func startedState(for release: ReleaseIdentity) throws -> InstanceState {
@@ -905,7 +906,7 @@ public struct InstanceFiles: Sendable {
             throw InstanceError.state("The virtual machine was not started with this system.")
         }
         try removeFinishedUpdateCopy(of: current)
-        try? FileManager.default.removeItem(at: firstBoot)
+        unlink(firstBoot.path)
         return current
     }
 
@@ -932,7 +933,7 @@ public struct InstanceFiles: Sendable {
         }
         guard changed else { return current }
         try write(current)
-        if let snapshot { try? FileManager.default.removeItem(at: directory.appendingPathComponent(snapshot)) }
+        if let snapshot { unlink(directory.appendingPathComponent(snapshot).path) }
         return current
     }
 
@@ -957,7 +958,7 @@ public struct InstanceFiles: Sendable {
             current.keyStore?.milestones.swept = swept
         }
         try write(current)
-        if let snapshot { try? FileManager.default.removeItem(at: directory.appendingPathComponent(snapshot)) }
+        if let snapshot { unlink(directory.appendingPathComponent(snapshot).path) }
         return current
     }
 }

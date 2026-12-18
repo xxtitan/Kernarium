@@ -412,6 +412,39 @@ struct InstanceFileTests {
         #expect(try files.decide(for: release("rel-c", build: 27, sha: String(repeating: "c", count: 64))).action == .update)
     }
 
+    @Test(arguments: ["booted", "complete", "finished"])
+    func updateCleanupLeavesDirectoriesAtFilePathsAlone(_ ending: String) throws {
+        let (files, root, _) = try started()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = release()
+        try files.apply(files.decide(for: target), release: target)
+        let snapshot = files.snapshot(for: target.releaseID)
+        if ending == "finished" { try files.booted(release: target) }
+        let manager = FileManager.default
+        for path in [snapshot, files.firstBoot] {
+            if manager.fileExists(atPath: path.path) { try manager.removeItem(at: path) }
+            try manager.createDirectory(at: path, withIntermediateDirectories: false)
+            try Data("keep".utf8).write(to: path.appendingPathComponent("contents"))
+        }
+        if ending == "complete" { try files.complete(release: target) } else { try files.booted(release: target) }
+        for path in [snapshot, files.firstBoot] {
+            #expect(try Data(contentsOf: path.appendingPathComponent("contents")) == Data("keep".utf8))
+        }
+    }
+
+    @Test func cloningNeverClearsADirectoryAtTheTemporaryPath() throws {
+        let (files, root, _) = try started()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = release()
+        let temporary = files.snapshot(for: target.releaseID).appendingPathExtension("tmp")
+        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: false)
+        let saved = temporary.appendingPathComponent("contents")
+        try Data("keep".utf8).write(to: saved)
+        let decision = try files.decide(for: target)
+        #expect(throws: InstanceError.self) { try files.apply(decision, release: target) }
+        #expect(try Data(contentsOf: saved) == Data("keep".utf8))
+    }
+
     /// The record of a finished update is visible before its directory flush;
     /// when that flush fails the call throws, and the retry finds a record with
     /// no pending update. The copy of the data from before the update must
