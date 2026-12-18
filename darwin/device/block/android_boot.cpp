@@ -41,6 +41,28 @@ constexpr std::array<std::string_view, 5> storagePrefixes {
 	"ubd", "initrd", "root=", "rootfstype=", "--aot-release="};
 constexpr std::string_view bootDevicesPrefix{"androidboot.boot_devices="};
 
+/* Linux next_arg() splits on all ASCII whitespace. UML joins its arguments,
+ * so the launcher and the release must reserve the same words. */
+constexpr std::string_view commandWhitespace{" \t\n\r\v\f"};
+
+std::optional<std::string_view> nextWord(std::string_view &text)
+{
+	const auto start = text.find_first_not_of(commandWhitespace);
+	if (start == std::string_view::npos)
+		return std::nullopt;
+	text.remove_prefix(start);
+	const auto word = text.substr(0, text.find_first_of(commandWhitespace));
+	text.remove_prefix(word.size());
+	return word;
+}
+
+void rejectInitSeparator(std::string_view word)
+{
+	if (word == "--")
+		throw std::invalid_argument(
+			"the Android launcher appends kernel arguments that must precede --");
+}
+
 void validateSystemDisk(const Layout &layout, const std::filesystem::path &path)
 {
 	struct stat details {};
@@ -321,12 +343,17 @@ std::span<const std::string_view> storageArgumentPrefixes() noexcept
 
 void rejectStorageArguments(std::span<const std::string> arguments)
 {
-	for (const auto &argument : arguments)
-		if (startsWithAny(argument, storagePrefixes) ||
-		    argument.starts_with(bootDevicesPrefix))
-			throw std::invalid_argument(
-				"the Android launcher attaches the guest's disks itself; "
-				"the kernel argument is refused: " + argument);
+	for (std::string_view text : arguments) {
+		while (const auto word = nextWord(text)) {
+			const auto argument = withoutQuotes(*word);
+			rejectInitSeparator(argument);
+			if (startsWithAny(argument, storagePrefixes) ||
+			    argument.starts_with(bootDevicesPrefix))
+				throw std::invalid_argument(
+					"the Android launcher attaches the guest's disks itself; "
+					"the kernel argument is refused: " + argument);
+		}
+	}
 }
 
 void validateUbdPath(const std::filesystem::path &path, std::string_view label)
@@ -360,19 +387,9 @@ static bool namesPrefix(std::string_view word, std::string_view prefix)
 
 bool carriesPrefix(std::string_view text, std::string_view prefix)
 {
-	constexpr std::string_view separators{" \n\t"};
-	std::size_t cursor = 0;
-	while (cursor < text.size()) {
-		const auto begin = text.find_first_not_of(separators, cursor);
-		if (begin == std::string_view::npos)
-			break;
-		const auto end = std::min(text.find_first_of(separators, begin),
-					  text.size());
-		if (namesPrefix(withoutQuotes(text.substr(begin, end - begin)),
-				prefix))
+	while (const auto word = nextWord(text))
+		if (namesPrefix(withoutQuotes(*word), prefix))
 			return true;
-		cursor = end;
-	}
 	return false;
 }
 
@@ -387,8 +404,7 @@ static bool hasQuotedGroup(std::string_view text)
 	for (const char character : text) {
 		if (character == '"')
 			open = !open;
-		else if (open && (character == ' ' || character == '\n' ||
-				  character == '\t'))
+		else if (open && commandWhitespace.find(character) != std::string_view::npos)
 			return true;
 	}
 	return open;
@@ -429,19 +445,12 @@ std::vector<std::string> readKernelCommandLine(
 
 	std::vector<std::string> arguments;
 	bool bootDevices = false;
-	constexpr std::string_view separators{" \n\t"};
-	std::size_t cursor = 0;
-	while (cursor < text.size()) {
-		const auto begin = text.find_first_not_of(separators, cursor);
-		if (begin == std::string::npos)
-			break;
-		cursor = std::min(text.find_first_of(separators, begin),
-			text.size());
-		const std::string_view written{text.data() + begin,
-			cursor - begin};
+	std::string_view remaining{text};
+	while (const auto written = nextWord(remaining)) {
 		/* What Android's reader makes of the word, which is what the
 		 * checks look at; the word itself stays as the release wrote it. */
-		const std::string argument = withoutQuotes(written);
+		const std::string argument = withoutQuotes(*written);
+		rejectInitSeparator(argument);
 		/* A launcher that sets the multiplier gets the legacy one dropped
 		 * rather than refused: every release before it carries it. The
 		 * serial number is the same: a launcher that sets it drops the
@@ -473,7 +482,7 @@ std::vector<std::string> readKernelCommandLine(
 					std::string{bootDevicesArgument} + " once");
 			bootDevices = true;
 		}
-		arguments.emplace_back(written);
+		arguments.emplace_back(*written);
 	}
 	if (arguments.empty())
 		throw std::invalid_argument(

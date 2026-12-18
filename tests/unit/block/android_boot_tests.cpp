@@ -1124,6 +1124,7 @@ void testStorageIsExact(const Fixture &fixture, const fs::path &directory)
 				     "ubda=/tmp/other.img", "ubd1r=/tmp/other.img", "ubd",
 				     "initrd=/tmp/other.img", "initrd_offset=0",
 				     "root=/dev/ubda", "rootfstype=erofs",
+				     "quiet\rinitrd=/tmp/other.img", "quiet \"--\"",
 				     "androidboot.boot_devices=uml-blkdev.0,uml-blkdev.2"})
 		requireThrows([&] {
 			const std::vector<std::string> arguments{"mem=4G", argument};
@@ -1135,8 +1136,8 @@ void testStorageIsExact(const Fixture &fixture, const fs::path &directory)
 
 	/* The release's own command line may not attach a disk either, and must
 	 * name the two it expects. */
-	constexpr std::array<std::string_view, 1> launcherPrefixes{
-		"androidboot.kernarium.adb_auth="};
+	constexpr std::array<std::string_view, 2> launcherPrefixes{
+		"androidboot.kernarium.adb_auth=", android::ksuPrefix};
 	const auto arguments = android::readKernelCommandLine(
 		fixture.release / android::releaseCommandLine, launcherPrefixes);
 	require(std::find(arguments.begin(), arguments.end(),
@@ -1145,7 +1146,12 @@ void testStorageIsExact(const Fixture &fixture, const fs::path &directory)
 	const std::string good = "quiet androidboot.boot_devices=uml-blkdev.0,uml-blkdev.1\n";
 	writeText(path, good);
 	require(android::readKernelCommandLine(path, launcherPrefixes).size() == 2);
+	writeText(path, "quiet\r\n" + std::string{android::bootDevicesArgument} + "\r\n");
+	require(android::readKernelCommandLine(path, launcherPrefixes) ==
+		std::vector<std::string>{"quiet", std::string{android::bootDevicesArgument}});
 	for (const std::string &bad : std::vector<std::string>{
+	      good + "--\n", good + "quiet\randroidboot.kernarium.ksu=1\n",
+	      good + "\"quiet\fignored\"\n", good + "quiet\vandroidboot.kernarium.ksu\n",
 	      "quiet\n",
 	      "quiet androidboot.boot_devices=uml-blkdev.0\n",
 	      "quiet androidboot.boot_devices=uml-blkdev.0,uml-blkdev.1,uml-blkdev.2\n",

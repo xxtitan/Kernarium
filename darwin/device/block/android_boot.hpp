@@ -162,7 +162,7 @@ private:
 std::span<const std::string_view> storageArgumentPrefixes() noexcept;
 
 /* Throws std::invalid_argument for a kernel argument of `arguments` that
- * names a block device or a ramdisk. */
+ * names a block device or a ramdisk, or ends kernel option parsing. */
 void rejectStorageArguments(std::span<const std::string> arguments);
 
 /* The name of a release's two UBD platform devices as first-stage init takes
@@ -195,7 +195,8 @@ void validateUbdPath(const std::filesystem::path &path, std::string_view label);
  * come after them), when an argument, quotes removed, starts with one of
  * `launcherPrefixes`, which the launcher sets itself, or is such a prefix's key
  * with no value (a prefix ends in `=`), or starts with one of
- * storageArgumentPrefixes(), or when it lacks bootDevicesArgument. A launcher
+ * storageArgumentPrefixes(), when -- ends kernel option parsing, or when
+ * it lacks bootDevicesArgument. A launcher
  * that lists hwTimeoutMultiplierPrefix has the one argument
  * legacyHwTimeoutMultiplierArgument dropped from the result instead of refused,
  * and one that lists serialPrefix (android_identity.hpp) the same for
