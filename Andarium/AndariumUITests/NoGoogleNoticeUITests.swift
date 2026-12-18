@@ -2,34 +2,24 @@
 
 import XCTest
 
-/// The notice that Android has no Google apps, on purpose, in the real
-/// application.
-///
-/// The first start: the launch gives the application a guest instance of its
-/// own (`ANDARIUM_GUEST_INSTANCE`, a folder in the Simulator's container that
-/// no other launch uses), so there is no virtual machine; the test sets one
-/// up, starts it, finds the panel last in the boot screen's column, below its
-/// first-run note, while the real runtime boots Android on the Simulator's
-/// software renderer, and waits for the boot to end, which takes the screen and
-/// the panel away.
-///
-/// Send feedback: the line at the top of its mail, reached from a session's
-/// Settings (the launch asks for the input probe, so a session opens with no
-/// guest behind it). It is in the mail before anything is written, answers in
-/// place and closes; that it is there again on the next sheet is the hosted
-/// `NoGoogleNoticeScreenTests`'s. It exists
-/// only in a build with Send feedback, as the build the command in
-/// docs/testing.md makes (`FEEDBACK_ADDRESS=feedback@example.com`).
+/// The first boot and feedback sheet show the notice only on an image without
+/// GApps. The UI test bundle records which image the tested application embeds.
+/// The first start uses its own guest and the Simulator's Android runtime.
 @MainActor
 final class NoGoogleNoticeUITests: XCTestCase {
     private let reason = "Google licenses them only to makers of certified devices."
+
+    private func carriesGapps() throws -> Bool {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "AndroidImage", withExtension: "txt"))
+        return try String(contentsOf: url, encoding: .utf8) == "gapps"
+    }
 
     /// The elements whose label holds `text`, of any kind: SwiftUI combines a panel into one.
     private func labelled(_ text: String, in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
 
-    func testAFirstStartShowsThePanelAndTheBootEndsWithoutIt() {
+    func testFirstStartNoticeMatchesTheImageAndDisappearsAfterBoot() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["ANDARIUM_GUEST_INSTANCE"] = "no-google-notice-\(UUID().uuidString.prefix(8))"
@@ -49,24 +39,26 @@ final class NoGoogleNoticeUITests: XCTestCase {
         XCTAssertTrue(start.waitForExistence(timeout: 600), "the virtual machine was not created")
         start.tap()
 
-        // The first start's boot screen: its own note, and below it the panel.
+        let note = labelled("The first-run setup may take a few minutes.", in: app)
+        XCTAssertTrue(note.waitForExistence(timeout: 120), "the first boot screen did not appear")
+        let status = labelled("First start", in: app)
+        XCTAssertTrue(status.exists, "the first boot status is missing")
         let panel = labelled("No Google apps", in: app)
-        XCTAssertTrue(panel.waitForExistence(timeout: 120), "the first start has no panel")
-        XCTAssertTrue(panel.label.contains(reason), "the panel says \(panel.label)")
-        XCTAssertTrue(
-            labelled("The first-run setup may take a few minutes.", in: app).exists, "the boot's own note is not there")
-        // The status line is one element with the elapsed time.
-        XCTAssertTrue(labelled("First start", in: app).exists, "this is not the first start's screen")
-
-        // Android's first boot ends: the session replaces the screen, and the panel goes with it.
-        XCTAssertTrue(
-            panel.waitForNonExistence(timeout: 1500), "the panel stayed: the boot did not end, or the panel outlived it")
-        XCTAssertFalse(labelled("First start", in: app).exists, "the boot screen stayed")
+        if try carriesGapps() {
+            XCTAssertFalse(panel.exists)
+        } else {
+            XCTAssertTrue(panel.waitForExistence(timeout: 10), "the first start has no panel")
+            XCTAssertTrue(panel.label.contains(reason), "the panel says \(panel.label)")
+        }
+        XCTAssertTrue(app.buttons["Side keys"].waitForExistence(timeout: 1500), "Android did not reach the session")
+        XCTAssertFalse(panel.exists)
+        XCTAssertFalse(note.exists)
+        XCTAssertFalse(status.exists)
     }
 
     #if FEEDBACK_MAIL
 
-    func testSendFeedbackShowsTheLineAndItAnswersInPlaceAndCloses() {
+    func testFeedbackNoticeMatchesTheImageAndAnswersInPlace() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["ANDARIUM_INPUT_PROBE"] = "1"
@@ -89,10 +81,15 @@ final class NoGoogleNoticeUITests: XCTestCase {
 
         // The line is at the top of the mail, collapsed: the question and the way to the answer.
         let line = app.buttons["no-google-feedback-open"]
+        let problem = app.descendants(matching: .any)["feedback-problem"]
+        XCTAssertTrue(problem.waitForExistence(timeout: 30), "the feedback sheet did not open")
+        if try carriesGapps() {
+            XCTAssertFalse(line.exists)
+            return
+        }
         XCTAssertTrue(line.waitForExistence(timeout: 30), "Send feedback has no line about Google apps")
         XCTAssertTrue(line.label.contains("Missing Google apps?"), "the line says \(line.label)")
         XCTAssertTrue(line.label.contains("That\u{2019}s on purpose."), "the line says \(line.label)")
-        XCTAssertTrue(app.textFields.firstMatch.exists || app.textViews.firstMatch.exists, "the mail has no fields")
         let answer = labelled(reason, in: app)
         XCTAssertFalse(answer.exists, "the answer was open before the tap")
 

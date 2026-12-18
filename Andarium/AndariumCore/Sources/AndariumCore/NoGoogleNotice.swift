@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import Darwin
 import Foundation
 
-/// The notice that the virtual machine's Android has no Google apps, on
-/// purpose: a panel on the boot screen and, where Send feedback is compiled
-/// in, a line at the top of its mail.
+/// Images without GApps show a notice on the boot screen and, where Send
+/// feedback is compiled in, a line at the top of its mail.
 ///
 /// The panel belongs to a new installation's first Android boot, and nothing
 /// is kept for it: a first start (a new virtual machine and one after Erase
@@ -21,15 +21,15 @@ public enum NoGoogleNotice {
 
     /// Whether the staged system directory `folder` carries the companion GApps manifest.
     public static func carriesGapps(in folder: URL) -> Bool {
-        var isDirectory: ObjCBool = false
-        let path = folder.appendingPathComponent(gappsManifest).path
-        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && !isDirectory.boolValue
+        guard let descriptor = try? FileChunkReader.openRegularFile(gappsManifest, under: folder) else { return false }
+        Darwin.close(descriptor)
+        return true
     }
 
     /// Whether the boot screen of a start of this kind carries the panel.
     /// `firstBootPending` is the guest's record when the start began.
     public static func showsOnBoot(
-        _ kind: BootKind, firstBootPending: Bool, carriesGapps: Bool = false
+        _ kind: BootKind, firstBootPending: Bool, carriesGapps: Bool
     ) -> Bool {
         !carriesGapps && (kind == .firstStart || (kind == .normal && firstBootPending))
     }

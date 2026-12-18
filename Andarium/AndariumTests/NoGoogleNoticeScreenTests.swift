@@ -103,6 +103,21 @@ struct NoGoogleNoticeScreenTests {
 
     // MARK: The boot screen's panel
 
+    @Test func aGappsReleaseOmitsThePanelAndFeedbackLine() async throws {
+        let fixture = rig(phase: .booting(.firstStart))
+        fixture.model.releaseCarriesGapps = true
+        let lease = try await HostWindow.take()
+        defer { lease.give() }
+        let controller = root(fixture, lease: lease)
+        #expect(await bootScreen("First start", in: controller))
+        #expect(labelled(Self.title, in: controller.view) == nil)
+        #if FEEDBACK_MAIL
+        let feedback = SendFeedbackModel(app: fixture.model)
+        defer { feedback.close() }
+        #expect(!feedback.showsNoGoogleLine)
+        #endif
+    }
+
     @Test func aFirstStartShowsThePanelAndTheEndOfTheBootTakesItAway() async throws {
         let fixture = rig(phase: .booting(.firstStart))
         let lease = try await HostWindow.take()

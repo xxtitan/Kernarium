@@ -338,6 +338,25 @@
         "compile-sources",
         "frameworks",
         "resources",
+        {
+          "kind": "script",
+          "name": "Record the tested Android image",
+          "run-on-every-build": true,
+          "input-paths": [
+            "$(BUILT_PRODUCTS_DIR)/$(TEST_TARGET_NAME).app/andarium-system",
+          ],
+          "output-paths": [
+            "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/AndroidImage.txt",
+          ],
+          "shell": "/bin/sh",
+          "script": [
+            "set -eu",
+            "test -f \"$SCRIPT_INPUT_FILE_0/release-manifest.json\"",
+            "if [ -f \"$SCRIPT_INPUT_FILE_0/gapps/manifest.json\" ]; then image=gapps; else image=stock; fi",
+            "printf %s \"$image\" >\"$SCRIPT_OUTPUT_FILE_0\"",
+            "",
+          ],
+        },
       ],
       "build-settings": {
         "CODE_SIGN_STYLE": "Automatic",
