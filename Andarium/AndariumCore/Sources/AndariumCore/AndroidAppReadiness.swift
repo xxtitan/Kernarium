@@ -44,7 +44,8 @@ public enum AndroidAppReadiness {
         #"set -- $boot; [ "$#" = 1 ] && [ "$1" = 1 ] || exit 1"#,
         "\(InternalStorage.ready) || exit 1",
         "home=$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME "
-            + #"| sed -nE '/./h; $ { x; s@^[[:space:]]*([A-Za-z][A-Za-z0-9_]*([.][A-Za-z][A-Za-z0-9_]*)+)/.*@\1@p; }') || exit 1"#,
+            + #"| sed -nE '/[^[:space:]]/h; $ { x; s@^[[:space:]]*([A-Za-z][A-Za-z0-9_]*([.][A-Za-z][A-Za-z0-9_]*)+)"#
+            + #"/[^/[:space:]]+[[:space:]]*$@\1@p; }') || exit 1"#,
         #"[ -n "$home" ] && [ "${#home}" -le \#(AndroidComponent.longestPackageName) ] || exit 1"#,
         "setup=$(settings --user current get secure user_setup_complete) || exit 1",
         #"set -- $setup; [ "$#" = 1 ] || exit 1"#,
@@ -54,16 +55,18 @@ public enum AndroidAppReadiness {
     /// Read the whole pipeline so an early match cannot close the pipe under
     /// dumpsys. The package and the resume marker must occur on the same line.
     private static let focus =
-        "dumpsys activity activities | grep -F esumedActivity "
+        "dumpsys activity activities | grep -E '^[[:space:]]*(top|m)?ResumedActivity[:=]' "
         + #"| grep -F -e " $home/" -e "{$home/" >/dev/null || exit 1"#
 
     /// Until HOME first resumes, Android can push an app started by the caller
     /// behind it. After that another app in front is normal. Both looks require
     /// completed boot, mounted storage, a HOME activity and setup for the current
     /// user. Only an explicit zero from the setting ends the wait for setup.
-    public static func check(shell: any GuestShell, homeReached: Bool = false) async -> State {
+    public static func check(
+        shell: any GuestShell, homeReached: Bool = false, remaining: Duration = limit
+    ) async -> State {
         let command = homeReached ? prerequisites : "\(prerequisites); \(focus)"
-        guard let answer = try? await shell.run("\(command); echo ready", limit: .seconds(15)),
+        guard let answer = try? await shell.run("\(command); echo ready", limit: min(.seconds(15), remaining)),
             answer.exitCode == 0
         else { return .notYet }
         switch answer.text {
@@ -78,23 +81,26 @@ public enum AndroidAppReadiness {
     /// that clock, so the time Andarium spends in the background does not
     /// count). Ready is what a look observed: nothing is waited for blind.
     public static func wait(
-        check: () async -> State, now: () -> Duration, sleep: (Duration) async -> Void,
+        check: (_ remaining: Duration) async -> State, now: () -> Duration, sleep: (Duration) async -> Void,
         limit: Duration = AndroidAppReadiness.limit, interval: Duration = pollInterval
     ) async -> Outcome {
-        let started = now()
-        while true {
-            if Task.isCancelled { return .timedOut }
-            switch await check() {
+        let deadline = now() + limit
+        while !Task.isCancelled {
+            let remaining = deadline - now()
+            guard remaining > .zero else { return .timedOut }
+            let state = await check(remaining)
+            let left = deadline - now()
+            guard !Task.isCancelled, left > .zero else { return .timedOut }
+            switch state {
             case .setupUnfinished:
                 return .setupUnfinished
             case .ready:
                 return .ready
             case .notYet:
-                break
+                await sleep(min(interval, left))
             }
-            if now() - started >= limit { return .timedOut }
-            await sleep(interval)
         }
+        return .timedOut
     }
 }
 

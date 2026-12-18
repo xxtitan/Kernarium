@@ -1554,9 +1554,9 @@ final class LiveRuntime: RuntimeDriver {
         let shell = AdbGuestShell(operations: operations)
         let clock = clock
         return await AndroidAppReadiness.wait(
-            check: { [weak self] in
+            check: { [weak self] remaining in
                 guard let self, pause.guestIsAwake else { return .notYet }
-                return await AndroidAppReadiness.check(shell: shell, homeReached: homeReached)
+                return await AndroidAppReadiness.check(shell: shell, homeReached: homeReached, remaining: remaining)
             },
             now: { clock.now },
             sleep: { try? await Task.sleep(for: $0) })

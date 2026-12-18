@@ -122,6 +122,7 @@ struct AndroidAppReadinessShellTests {
         }
         for home in [
             "", "No activity found", "x; id/y", "com..home/y", "com.1home/y", "pkg/y",
+            "com.example.home/", "com.example.home/.Home other", "com.example.home/a/b",
             "com.\(String(repeating: "x", count: 252))/y", AnswerShell.homeAnswer + "error",
         ] {
             let shell = AnswerShell(home: home, setup: "0")
@@ -149,6 +150,9 @@ struct AndroidAppReadinessShellTests {
             "ResumedActivity: ActivityRecord{1 u0 comXandroidXlauncher3/.Main t9}",
             "ResumedActivity: ActivityRecord{1 u0 other.com.android.launcher3/.Main t9}",
             "topResumedActivity=other\n* ActivityRecord{1 u0 com.android.launcher3/.Main t5} state=STOPPED",
+            "lastResumedActivity=ActivityRecord{1 u0 com.android.launcher3/.Main t5}",
+            "  mLastResumedActivity: ActivityRecord{1 u0 com.android.launcher3/.Main t5}",
+            "ResumedActivityHistory: ActivityRecord{1 u0 com.android.launcher3/.Main t5}",
         ] {
             #expect(await AndroidAppReadiness.check(shell: AnswerShell(resumed: line)) == .notYet, "\(line)")
         }
@@ -203,7 +207,7 @@ struct AndroidAppReadinessWaitTests {
     private func run(_ states: [AndroidAppReadiness.State], limit: Duration = .seconds(30)) async -> (AndroidAppReadiness.Outcome, [Duration]) {
         let script = Script(states)
         let outcome = await AndroidAppReadiness.wait(
-            check: { script.next() }, now: { script.now() }, sleep: { script.sleep($0) }, limit: limit)
+            check: { _ in script.next() }, now: { script.now() }, sleep: { script.sleep($0) }, limit: limit)
         return (outcome, script.slept)
     }
 
@@ -228,10 +232,25 @@ struct AndroidAppReadinessWaitTests {
         #expect(late == .ready)
     }
 
+    @Test func theLastLookAndSleepUseOnlyTheRemainingTime() async {
+        let (result, slept) = await run([.notYet, .notYet, .ready], limit: .milliseconds(450))
+        #expect(result == .timedOut)
+        #expect(slept == [.milliseconds(400), .milliseconds(50)])
+        let script = Script([])
+        let late = await AndroidAppReadiness.wait(
+            check: { remaining in
+                #expect(remaining == .seconds(1))
+                script.sleep(.seconds(2))
+                return .ready
+            },
+            now: { script.now() }, sleep: { script.sleep($0) }, limit: .seconds(1))
+        #expect(late == .timedOut)
+    }
+
     @Test func aCancelledWaitIsTimedOut() async {
         let task = Task {
             await AndroidAppReadiness.wait(
-                check: { .notYet }, now: { .zero }, sleep: { _ in try? await Task.sleep(for: .milliseconds(5)) },
+                check: { _ in .notYet }, now: { .zero }, sleep: { _ in try? await Task.sleep(for: .milliseconds(5)) },
                 limit: .seconds(10_000))
         }
         task.cancel()
