@@ -30,8 +30,9 @@ import json
 import os
 import re
 import subprocess
+import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -478,23 +479,21 @@ def _replace_with_clone(source: Path, destination: Path) -> None:
     os.replace(temporary, destination)
 
 
-# The lock that serializes what changes an installation's identity: a start's
-# preparation of the data disk and of its identity (the emulator takes it) and
-# this module's reset, restore and create (darwin/device/block/android_identity.hpp
-# owns the file). It is an exclusive flock on `identity.lock`, which is never
-# removed.
+# The emulator prepares the disk and identity under this same lock
+# (darwin/device/block/android_identity.hpp). Keep it across each read,
+# decision and write of the installation record, including snapshot removal.
 LOCK_FILE = "identity.lock"
 LOCK_SECONDS = 60.0
-# The locks this process holds, by instance: flock locks the open file, so a
-# second open of the same file by the same process would wait for the first.
-_HELD: dict[str, int] = {}
+# A restore can start the next update on the same thread. Opening the file
+# twice for flock would wait for our own lock.
+_HELD: set[tuple[int, str]] = set()
 
 
 @contextlib.contextmanager
 def installation_lock(instance: Path, limit: float = LOCK_SECONDS):
     """Hold the installation's lock, waiting up to `limit` seconds for another
-    process that holds it; re-entrant within this process."""
-    key = os.path.abspath(instance)
+    writer that holds it; re-entrant on the calling thread."""
+    key = (threading.get_ident(), os.path.abspath(instance))
     if key in _HELD:
         yield
         return
@@ -514,11 +513,11 @@ def installation_lock(instance: Path, limit: float = LOCK_SECONDS):
                         f"the installation stayed locked for {limit:g} s: {instance / LOCK_FILE}"
                     )
                 time.sleep(0.02)
-        _HELD[key] = descriptor
+        _HELD.add(key)
         try:
             yield
         finally:
-            del _HELD[key]
+            _HELD.remove(key)
             fcntl.flock(descriptor, fcntl.LOCK_UN)
     finally:
         os.close(descriptor)
@@ -566,12 +565,11 @@ def apply(
     identity that a start made meanwhile. The decision was made before the
     lock was taken, so a create, restore or update is checked again under it: another
     start may have made what this one would delete."""
-    if decision.action in ("reset", "restore", "create", "update", "migrate"):
-        with installation_lock(instance):
-            _revalidate(instance, decision)
-            return _apply(instance, release, decision, now=now)
-    _refuse_locked(instance)
-    return _apply(instance, release, decision, now=now)
+    if decision.action.startswith("refuse"):
+        raise InstanceError(decision.reason)
+    with installation_lock(instance):
+        _revalidate(instance, decision)
+        return _apply(instance, release, decision, now=now)
 
 
 def _refuse_locked(instance: Path) -> None:
@@ -610,8 +608,6 @@ def _apply(
     when = _timestamp(now)
     data = instance / DATA_DISK
     action = decision.action
-    if action.startswith("refuse"):
-        raise InstanceError(decision.reason)
     if action == "reset":
         for entry in [data, instance / STATE_FILE, *instance.glob(SNAPSHOT_PREFIX + "*")]:
             entry.unlink(missing_ok=True)
@@ -654,7 +650,7 @@ def _apply(
     if action in ("boot", "retry"):
         if not state.matches(release):
             raise InstanceError("the system disk changed after the start was planned")
-        updated = State(**{**state.__dict__, "last_booted": when})
+        updated = replace(state, last_booted=when)
         write_state(instance, updated)
         return updated
     assert action in ("update", "migrate")
@@ -699,16 +695,38 @@ def _apply(
     write_state(instance, updated)
     if action == "migrate":
         migration(data)
-        updated = State(**{**updated.__dict__, "data_layout": release.data_layout})
+        updated = replace(updated, data_layout=release.data_layout)
         write_state(instance, updated)
     return updated
 
 
-def _started_state(instance: Path, release: Release) -> State:
-    state = read_state(instance)
-    if state is None or not state.matches(release):
-        raise InstanceError("the instance was not started with this release and system disk")
-    return state
+def _record_boot(
+    instance: Path,
+    release: Release,
+    *,
+    shutdown: bool,
+    now: Callable[[], datetime.datetime] | None = None,
+) -> State:
+    with installation_lock(instance):
+        _refuse_locked(instance)
+        state = read_state(instance)
+        if state is None or not state.matches(release):
+            raise InstanceError("the instance was not started with this release and system disk")
+        pending = state.pending_update
+        if not shutdown and pending is None:
+            return state
+        completed = state.last_completed
+        if shutdown:
+            completed = {
+                "release_id": release.release_id,
+                "build_incremental": str(release.build_number),
+                "at": _timestamp(now),
+            }
+        updated = replace(state, last_completed=completed, pending_update=None)
+        write_state(instance, updated)
+        if pending is not None:
+            (instance / pending["snapshot"]).unlink(missing_ok=True)
+        return updated
 
 
 def booted(instance: Path, release: Release) -> State:
@@ -719,14 +737,7 @@ def booted(instance: Path, release: Release) -> State:
     newer release updates from the data as it is, with a snapshot of its own.
     Restoring the snapshot is for an update that never booted. An instance with
     no pending update is left as it is."""
-    state = _started_state(instance, release)
-    if state.pending_update is None:
-        return state
-    snapshot = state.pending_update["snapshot"]
-    updated = State(**{**state.__dict__, "pending_update": None})
-    write_state(instance, updated)
-    (instance / snapshot).unlink(missing_ok=True)
-    return updated
+    return _record_boot(instance, release, shutdown=False)
 
 
 def complete(
@@ -738,20 +749,4 @@ def complete(
     """Record that `release` reached boot_completed and shut down cleanly
     (`last_completed`). A pending update that `booted` did not end is over: its
     snapshot is deleted."""
-    state = _started_state(instance, release)
-    snapshot = state.pending_update["snapshot"] if state.pending_update else None
-    updated = State(
-        **{
-            **state.__dict__,
-            "last_completed": {
-                "release_id": release.release_id,
-                "build_incremental": str(release.build_number),
-                "at": _timestamp(now),
-            },
-            "pending_update": None,
-        }
-    )
-    write_state(instance, updated)
-    if snapshot is not None:
-        (instance / snapshot).unlink(missing_ok=True)
-    return updated
+    return _record_boot(instance, release, shutdown=True, now=now)

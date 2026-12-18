@@ -23,6 +23,7 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -717,6 +718,52 @@ class InstanceFiles(unittest.TestCase):
             # Released, it is free again.
             with android_instance.installation_lock(instance, limit=0.2):
                 pass
+
+    def test_an_earlier_shutdown_cannot_write_over_the_next_update(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="android-instance-") as temporary:
+            instance = Path(temporary) / "instance"
+            first = release("rel-a", 100, "a" * 64)
+            self.apply(instance, first)
+            (instance / "data.img").write_bytes(b"guest data")
+            writing = threading.Event()
+            resume = threading.Event()
+
+            def pause_shutdown() -> datetime.datetime:
+                writing.set()
+                self.assertTrue(resume.wait(10))
+                return NOW
+
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                finishing = pool.submit(
+                    android_instance.complete, instance, first, now=pause_shutdown
+                )
+                try:
+                    self.assertTrue(writing.wait(10))
+                    with self.assertRaisesRegex(android_instance.InstanceError, "stayed locked"):
+                        with android_instance.installation_lock(instance, limit=0.1):
+                            self.apply(instance, release())
+                finally:
+                    resume.set()
+                finishing.result(timeout=10)
+            _, updated = self.apply(instance, release())
+            self.assertEqual(android_instance.read_state(instance), updated)
+            self.assertTrue(android_instance.has_snapshot(instance, updated))
+
+    def test_completion_refuses_a_guest_locked_since_start(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="android-instance-") as temporary:
+            instance = Path(temporary) / "instance"
+            self.apply(instance, release("rel-a", 100, "a" * 64))
+            (instance / "data.img").write_bytes(b"guest data")
+            _, pending = self.apply(instance, release())
+            (instance / "keystore.json").write_bytes(b"{}")
+            for finish in (android_instance.booted, android_instance.complete):
+                with (
+                    self.subTest(finish.__name__),
+                    self.assertRaises(android_instance.InstanceError),
+                ):
+                    finish(instance, release())
+            self.assertEqual(android_instance.read_state(instance), pending)
+            self.assertTrue(android_instance.has_snapshot(instance, pending))
 
     def test_a_create_decided_before_another_start_made_the_disk_deletes_nothing(self) -> None:
         # Two launches plan "create" while the installation is absent. The first
