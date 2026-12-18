@@ -122,10 +122,10 @@ def llvm_version(
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
-    first = completed.stdout.splitlines()[0]
-    match = re.search(r"(?:LLVM|version)\s+(?:version\s+)?([0-9]+(?:\.[0-9]+)+)", first)
+    # Upstream llvm-mc puts its LLVM project banner before the version line.
+    match = re.search(r"\bLLVM(?:[ \t]+version)?[ \t]+([0-9]+(?:\.[0-9]+)+)", completed.stdout)
     if match is None:
-        raise ValueError(f"cannot parse LLVM version from {first!r}")
+        raise ValueError(f"cannot parse LLVM version from {completed.stdout[:160]!r}")
     return match.group(1)
 
 
