@@ -213,18 +213,25 @@ class State:
         }
 
 
-_STATE_KEYS = {
-    "schema",
-    "data_layout",
+_ORIGIN_TEXT = {
     "release_id",
     "build_fingerprint",
     "build_incremental",
     "system_disk_sha256",
-    "created_with",
     "last_booted",
-    "last_completed",
-    "pending_update",
 }
+_ORIGIN_KEYS = _ORIGIN_TEXT | {"data_layout"}
+_STATE_KEYS = _ORIGIN_KEYS | {"schema", "created_with", "last_completed", "pending_update"}
+
+
+def _valid_origin(fields: Mapping[str, Any]) -> bool:
+    """A snapshot's origin becomes the active record when the disk is restored."""
+    return (
+        all(isinstance(fields[key], str) and fields[key] for key in _ORIGIN_TEXT)
+        and type(fields["data_layout"]) is int
+        and fields["data_layout"] > 0
+        and re.fullmatch(r"[1-9][0-9]{0,9}", fields["build_incremental"]) is not None
+    )
 
 
 def parse_state(document: Mapping[str, Any]) -> State:
@@ -234,23 +241,10 @@ def parse_state(document: Mapping[str, Any]) -> State:
         raise InstanceError("instance.json keys differ from schema 1")
     if document["schema"] != SCHEMA:
         raise InstanceError(f"unsupported instance.json schema: {document['schema']!r}")
-    texts = (
-        "release_id",
-        "build_fingerprint",
-        "build_incremental",
-        "system_disk_sha256",
-        "created_with",
-        "last_booted",
-    )
-    if any(not isinstance(document[key], str) or not document[key] for key in texts):
-        raise InstanceError("instance.json has an empty or non-text field")
-    if (
-        isinstance(document["data_layout"], bool)
-        or not isinstance(document["data_layout"], int)
-        or document["data_layout"] < 1
-        or re.fullmatch(r"[1-9][0-9]{0,9}", document["build_incremental"]) is None
-    ):
-        raise InstanceError("instance.json has an invalid data layout or build number")
+    if not isinstance(document["created_with"], str) or not document["created_with"]:
+        raise InstanceError("instance.json has an invalid created_with")
+    if not _valid_origin(document):
+        raise InstanceError("instance.json has an invalid release identity or data layout")
     completed = document["last_completed"]
     pending = document["pending_update"]
     if completed is not None and (
@@ -261,19 +255,12 @@ def parse_state(document: Mapping[str, Any]) -> State:
     if pending is not None and (
         not isinstance(pending, dict)
         or set(pending) != {"to_release_id", "snapshot", "from"}
-        or not isinstance(pending["to_release_id"], str)
-        or RELEASE_ID_PATTERN.fullmatch(pending["to_release_id"]) is None
-        or pending["snapshot"] != snapshot_name(pending["to_release_id"])
+        or pending["to_release_id"] != document["release_id"]
+        or RELEASE_ID_PATTERN.fullmatch(document["release_id"]) is None
+        or pending["snapshot"] != snapshot_name(document["release_id"])
         or not isinstance(pending["from"], dict)
-        or set(pending["from"])
-        != {
-            "release_id",
-            "build_fingerprint",
-            "build_incremental",
-            "system_disk_sha256",
-            "data_layout",
-            "last_booted",
-        }
+        or set(pending["from"]) != _ORIGIN_KEYS
+        or not _valid_origin(pending["from"])
     ):
         raise InstanceError("instance.json pending_update is malformed")
     return State(**{key: document[key] for key in _STATE_KEYS - {"schema"}})

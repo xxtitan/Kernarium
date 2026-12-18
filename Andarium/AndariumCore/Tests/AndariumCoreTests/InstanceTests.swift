@@ -292,6 +292,36 @@ struct InstanceFileTests {
         #expect(try Data(contentsOf: files.data) == Data("android data".utf8))
     }
 
+    @Test func aMismatchedUpdateCannotDiscardAnotherSnapshot() throws {
+        let (files, root, _) = try started()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = release()
+        var state = try files.apply(files.decide(for: target), release: target)
+        let other = files.snapshot(for: "rel-c")
+        try Data("another copy".utf8).write(to: other)
+        state.pendingUpdate?.toReleaseID = "rel-c"
+        state.pendingUpdate?.snapshot = other.lastPathComponent
+        try files.write(state)
+        #expect(throws: InstanceError.self) { try files.booted(release: target) }
+        #expect(try Data(contentsOf: other) == Data("another copy".utf8))
+    }
+
+    @Test(arguments: ["invalid", "100\n"])
+    func aBrokenOriginIsRejectedBeforeRestoringData(_ build: String) throws {
+        let (files, root, _) = try started()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = release()
+        var state = try files.apply(files.decide(for: target), release: target)
+        try Data("guest writes".utf8).write(to: files.data)
+        state.pendingUpdate?.from.buildIncremental = build
+        try files.write(state)
+        #expect(throws: InstanceError.self) {
+            try files.apply(InstanceDecision(.restore, "Undo"), release: target)
+        }
+        #expect(try Data(contentsOf: files.data) == Data("guest writes".utf8))
+        #expect(try Data(contentsOf: files.snapshot(for: target.releaseID)) == Data("android data".utf8))
+    }
+
     @Test func anOldUpdateDecisionCannotRestoreOverANewStart() throws {
         let (files, root, _) = try started()
         defer { try? FileManager.default.removeItem(at: root) }

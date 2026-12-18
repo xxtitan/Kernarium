@@ -276,6 +276,41 @@ class InstanceFiles(unittest.TestCase):
                 android_instance.booted(instance, target)
             self.assertEqual((instance / "data.img").read_bytes(), b"guest data")
 
+    def test_a_mismatched_update_cannot_discard_another_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="android-instance-") as temporary:
+            instance = Path(temporary) / "instance"
+            self.apply(instance, release("rel-a", 100, "a" * 64))
+            (instance / "data.img").write_bytes(b"before")
+            target = release()
+            _, updating = self.apply(instance, target)
+            other = instance / android_instance.snapshot_name("rel-c")
+            other.write_bytes(b"another copy")
+            updating.pending_update.update(to_release_id="rel-c", snapshot=other.name)
+            android_instance.write_state(instance, updating)
+            with self.assertRaises(android_instance.InstanceError):
+                android_instance.booted(instance, target)
+            self.assertEqual(other.read_bytes(), b"another copy")
+
+    def test_a_broken_origin_is_rejected_before_restoring_data(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="android-instance-") as temporary:
+            instance = Path(temporary) / "instance"
+            self.apply(instance, release("rel-a", 100, "a" * 64))
+            data = instance / "data.img"
+            data.write_bytes(b"before")
+            target = release()
+            _, updating = self.apply(instance, target)
+            data.write_bytes(b"guest writes")
+            updating.pending_update["from"]["build_incremental"] = "invalid"
+            android_instance.write_state(instance, updating)
+            with self.assertRaises(android_instance.InstanceError):
+                android_instance.apply(
+                    instance, target, android_instance.Decision("restore", "Undo")
+                )
+            self.assertEqual(data.read_bytes(), b"guest writes")
+            self.assertEqual(
+                (instance / updating.pending_update["snapshot"]).read_bytes(), b"before"
+            )
+
     def test_an_old_update_decision_cannot_restore_over_a_new_start(self) -> None:
         with tempfile.TemporaryDirectory(prefix="android-instance-") as temporary:
             instance = Path(temporary) / "instance"

@@ -338,15 +338,11 @@ extension InstanceState: Codable {
         else {
             throw InstanceError.state("This virtual machine's instance.json is of a schema Andarium does not know.")
         }
-        let build = try values.decode(String.self, forKey: .buildIncremental)
-        guard build.range(of: "^[1-9][0-9]{0,9}$", options: .regularExpression) != nil else {
-            throw InstanceError.state("This virtual machine's instance.json has an invalid build number.")
-        }
         self.init(
             dataLayout: try values.decode(Int.self, forKey: .dataLayout),
             releaseID: try values.decode(String.self, forKey: .releaseID),
             buildFingerprint: try values.decode(String.self, forKey: .buildFingerprint),
-            buildIncremental: build,
+            buildIncremental: try values.decode(String.self, forKey: .buildIncremental),
             systemDiskSHA256: try values.decode(String.self, forKey: .systemDiskSHA256),
             createdWith: try values.decode(String.self, forKey: .createdWith),
             lastBooted: try values.decode(String.self, forKey: .lastBooted),
@@ -354,10 +350,19 @@ extension InstanceState: Codable {
             pendingUpdate: try values.decodeIfPresent(Pending.self, forKey: .pendingUpdate),
             isUnsignedProof: proof == true, keyStore: keyStore
         )
+        try Self.validate(build: buildIncremental, layout: dataLayout)
         if let pendingUpdate {
-            guard ReleaseIdentity.releaseIDIsValid(pendingUpdate.toReleaseID),
-                pendingUpdate.snapshot == InstanceFiles.snapshotPrefix + pendingUpdate.toReleaseID
-            else { throw InstanceError.state("The update has an invalid snapshot name.") }
+            guard pendingUpdate.toReleaseID == releaseID, ReleaseIdentity.releaseIDIsValid(releaseID),
+                pendingUpdate.snapshot == InstanceFiles.snapshotPrefix + releaseID
+            else { throw InstanceError.state("The update's snapshot does not match this release.") }
+            // Restoring the snapshot promotes its origin to the current record.
+            try Self.validate(build: pendingUpdate.from.buildIncremental, layout: pendingUpdate.from.dataLayout)
+        }
+    }
+
+    private static func validate(build: String, layout: Int) throws {
+        guard layout > 0, build.range(of: #"^[1-9][0-9]{0,9}\z"#, options: .regularExpression) != nil else {
+            throw InstanceError.state("This virtual machine's instance.json has an invalid data layout or build number.")
         }
     }
 
