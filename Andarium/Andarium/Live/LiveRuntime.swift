@@ -1557,6 +1557,8 @@ final class LiveRuntime: RuntimeDriver {
 
     /// Android is ready for an app when its boot is complete, its storage is up,
     /// a home activity resolves and its first-run setup is not on the screen.
+    /// A request that began the boot or arrived during it also waits for HOME
+    /// to resume.
     /// The guest is asked only while it is awake (a guest being resumed is not
     /// asked), and the wait counts the guest's running time, so the time the
     /// application spends in the background does not run it out.
@@ -1566,8 +1568,7 @@ final class LiveRuntime: RuntimeDriver {
         return await AndroidAppReadiness.wait(
             check: { [weak self] in
                 guard let self, pause.guestIsAwake else { return .notYet }
-                return await AndroidAppReadiness.check(
-                    shell: shell, storageReady: { await self.storageReady() }, homeReached: homeReached)
+                return await AndroidAppReadiness.check(shell: shell, homeReached: homeReached)
             },
             now: { clock.now },
             sleep: { try? await Task.sleep(for: $0) })

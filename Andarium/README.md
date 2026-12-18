@@ -569,8 +569,11 @@ authorized via `android_adb_public_key`.
 - **Add to Home Screen.** Exposes launchable Android apps via `@available(iOS
   27.0, *)` App Intents (`OpenAndroidAppIntent`, `AndroidAppStore`) backed by
   `kernarium_apps`, caching flattened host-rendered icons and supporting
-  optional Spotlight indexing (`andarium-open-intent-availability`). On Mac,
-  Vision Pro, and iOS 26, no Home Screen tiles/entities are exposed.
+  optional Spotlight indexing (`andarium-open-intent-availability`). A shortcut
+  checks boot, storage, HOME and the foreground user's setup in one adb shell
+  per poll. A shortcut that starts Android or arrives during boot also waits for
+  HOME to resume.
+  On Mac, Vision Pro, and iOS 26, no Home Screen tiles/entities are exposed.
 - **File browser.** Browses, imports and exports `/storage/emulated/0/` once
   mounted (`LiveGuestFiles`, `AdbSync`, serialized with APK install and bug
   reports). Imports write to hidden `.andarium-*.part` files, atomically rename

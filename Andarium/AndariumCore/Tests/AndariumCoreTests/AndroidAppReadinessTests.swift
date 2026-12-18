@@ -5,14 +5,10 @@ import Testing
 
 @testable import AndariumCore
 
-/// A guest shell that answers each command from a table.
-private final class AnswerShell: GuestShell, @unchecked Sendable {
-    struct Unreachable: Error {}
-    private let lock = NSLock()
-    private var answers: [String: GuestShellOutput]
-    private(set) var asked: [String] = []
-    var reachable = true
-
+#if os(macOS)
+/// Run the actual probe in a shell. Each Android command records its turn on
+/// stderr and can fail even after printing a valid answer.
+private actor AnswerShell: GuestShell {
     static let homeAnswer =
         "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\ncom.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher\n"
     static let launcherResumed = """
@@ -21,117 +17,169 @@ private final class AnswerShell: GuestShell, @unchecked Sendable {
           ResumedActivity: ActivityRecord{1a2b3c u0 com.android.launcher3/.uioverrides.QuickstepLauncher t5}
         """
 
-    init(boot: String = "1", home: String = homeAnswer, setup: String? = "1", resumed: String? = launcherResumed) {
-        answers = [
-            AndroidAppReadiness.bootCompletedCommand: GuestShellOutput(text: boot + "\n", exitCode: 0),
-            AndroidAppReadiness.homeCommand: GuestShellOutput(text: home, exitCode: 0),
+    private let environment: [String: String]
+    private(set) var asked: [String] = []
+    private(set) var limits: [Duration] = []
+
+    init(
+        boot: String = "1", home: String = homeAnswer, setup: String = "1",
+        resumed: String = launcherResumed, failing: String = "", uptime: Int = 301
+    ) {
+        environment = [
+            "BOOT": boot, "RESOLVE": home, "SETUP": setup, "ACTIVITIES": resumed,
+            "FAIL": failing, "UPTIME": String(uptime),
         ]
-        if let setup { answers[AndroidAppReadiness.setupCommand] = GuestShellOutput(text: setup + "\n", exitCode: 0) }
-        if let resumed { answers[AndroidAppReadiness.resumedCommand] = GuestShellOutput(text: resumed + "\n", exitCode: 0) }
     }
 
-    func set(_ command: String, _ output: GuestShellOutput?) { lock.withLock { answers[command] = output } }
-
-    func run(_ command: String, limit: Duration) async throws -> GuestShellOutput {
-        try lock.withLock {
-            asked.append(command)
-            guard reachable else { throw Unreachable() }
-            return answers[command] ?? GuestShellOutput(text: "", exitCode: 127)
+    func run(_ command: String, limit: Duration) throws -> GuestShellOutput {
+        limits.append(limit)
+        let tools = #"""
+            reply() { echo "$1" >&2; printf '%s\n' "$2"; [ "$FAIL" != "$1" ]; }
+            getprop() { [ "$*" = sys.boot_completed ] && reply boot "$BOOT"; }
+            grep() {
+                if [ "$3" = /proc/mounts ]; then echo storage >&2; [ "$FAIL" != storage ]
+                else command grep "$@"; fi
+            }
+            cut() { [ "$*" = "-d. -f1 /proc/uptime" ] && echo "$UPTIME"; }
+            cmd() {
+                [ "$*" = "package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME" ] &&
+                    reply home "$RESOLVE"
+            }
+            settings() { [ "$*" = "--user current get secure user_setup_complete" ] && reply setup "$SETUP"; }
+            dumpsys() { [ "$*" = "activity activities" ] && reply focus "$ACTIVITIES"; }
+            """#
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        // A writable path that cannot contain any of the standard folders.
+        let probe = command.replacingOccurrences(of: "r=/storage/emulated/0", with: "r=/dev/null")
+        process.arguments = ["-c", "\(tools)\n\(probe)"]
+        process.environment = environment
+        process.standardInput = FileHandle.nullDevice
+        let output = Pipe()
+        let calls = Pipe()
+        process.standardOutput = output
+        process.standardError = calls
+        let ended = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in ended.signal() }
+        try process.run()
+        guard ended.wait(timeout: .now() + 5) == .success else {
+            process.terminate()
+            Issue.record("The readiness probe did not finish")
+            throw AdbError.timedOut
         }
+        let log = String(decoding: calls.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        asked += log.split(separator: "\n").map(String.init)
+        let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        return GuestShellOutput(text: text, exitCode: Int(process.terminationStatus))
     }
 }
 
-struct AndroidAppReadinessTests {
-    @Test func androidIsReadyWhenEverythingHolds() async {
-        let shell = AnswerShell()
-        let state = await AndroidAppReadiness.check(shell: shell, storageReady: { true })
-        #expect(state == .ready)
+struct AndroidAppReadinessShellTests {
+    private let steps = ["boot", "storage", "home", "setup", "focus"]
+
+    @Test func oneShellChecksEverythingUpToTheFirstMissingPiece() async {
+        for (index, step) in steps.enumerated() {
+            let shell = AnswerShell(failing: step)
+            #expect(await AndroidAppReadiness.check(shell: shell) == .notYet, "\(step)")
+            #expect(await shell.limits == [.seconds(15)])
+            #expect(await shell.asked == Array(steps.prefix(index + 1)))
+        }
+        let ready = AnswerShell()
+        #expect(await AndroidAppReadiness.check(shell: ready) == .ready)
+        #expect(await ready.limits == [.seconds(15)])
+        #expect(await ready.asked == steps)
     }
 
     @Test func anAppInFrontIsReadyOnceHomeWasSeenInTheRun() async {
-        let settings = """
-            topResumedActivity=ActivityRecord{7f u0 com.android.settings/.Settings t9}
-            ResumedActivity: ActivityRecord{7f u0 com.android.settings/.Settings t9}
-            """
-        // Before the run saw Home, an app in front does not say the start is over.
-        let before = AnswerShell(resumed: settings)
-        #expect(await AndroidAppReadiness.check(shell: before, storageReady: { true }, homeReached: false) == .notYet)
-        // After it, it is the normal state of a running Android, and Home's resume is not asked again.
+        let settings = "topResumedActivity=ActivityRecord{7f u0 com.android.settings/.Settings t9}"
+        #expect(await AndroidAppReadiness.check(shell: AnswerShell(resumed: settings)) == .notYet)
         let after = AnswerShell(resumed: settings)
-        #expect(await AndroidAppReadiness.check(shell: after, storageReady: { true }, homeReached: true) == .ready)
-        #expect(!after.asked.contains(AndroidAppReadiness.resumedCommand))
-        // Every other question is still asked and still answered.
-        let booting = AnswerShell(boot: "0", resumed: settings)
-        #expect(await AndroidAppReadiness.check(shell: booting, storageReady: { true }, homeReached: true) == .notYet)
-        let noStorage = AnswerShell(resumed: settings)
-        #expect(await AndroidAppReadiness.check(shell: noStorage, storageReady: { false }, homeReached: true) == .notYet)
-        let noHome = AnswerShell(home: "", resumed: settings)
-        #expect(await AndroidAppReadiness.check(shell: noHome, storageReady: { true }, homeReached: true) == .notYet)
-        let unfinished = AnswerShell(setup: "0", resumed: settings)
-        #expect(await AndroidAppReadiness.check(shell: unfinished, storageReady: { true }, homeReached: true) == .setupUnfinished)
-        let unknown = AnswerShell(setup: nil, resumed: settings)
-        unknown.set(AndroidAppReadiness.setupCommand, GuestShellOutput(text: "null\n", exitCode: 0))
-        #expect(await AndroidAppReadiness.check(shell: unknown, storageReady: { true }, homeReached: true) == .notYet)
-    }
-
-    @Test func theSetupIsAskedForTheUserInTheForeground() {
-        #expect(AndroidAppReadiness.setupCommand == "settings --user current get secure user_setup_complete")
-    }
-
-    @Test func onlyAnAffirmativeSetupAnswerIsReady() async {
-        // A query that fails, says nothing, says null, or says anything but 1 or 0 is not "ready".
-        for answer in [("", 255), ("", 0), ("null\n", 0), ("2\n", 0), ("Error: no such user\n", 1), ("1\n", 1)] {
-            let shell = AnswerShell(setup: nil)
-            shell.set(AndroidAppReadiness.setupCommand, GuestShellOutput(text: answer.0, exitCode: answer.1))
-            #expect(await AndroidAppReadiness.check(shell: shell, storageReady: { true }) == .notYet, "\(answer)")
+        #expect(await AndroidAppReadiness.check(shell: after, homeReached: true) == .ready)
+        #expect(await after.limits == [.seconds(15)])
+        #expect(await after.asked == Array(steps.dropLast()))
+        for step in steps.dropLast() {
+            let shell = AnswerShell(failing: step)
+            #expect(await AndroidAppReadiness.check(shell: shell, homeReached: true) == .notYet, "\(step)")
         }
-        let unanswered = AnswerShell(setup: nil)
-        #expect(await AndroidAppReadiness.check(shell: unanswered, storageReady: { true }) == .notYet)
     }
 
-    @Test func anUnfinishedSetupIsSaid() async {
-        let shell = AnswerShell(setup: "0")
-        #expect(await AndroidAppReadiness.check(shell: shell, storageReady: { true }) == .setupUnfinished)
+    @Test func standaloneAndShortcutStorageChecksAgreeWhenTheStandardFoldersAreMissing() async throws {
+        for uptime in [300, 301] {
+            let shell = AnswerShell(uptime: uptime)
+            let answer = try await shell.run(InternalStorage.command, limit: .seconds(15))
+            #expect(answer.exitCode == 0)
+            #expect(InternalStorage.parse(answer.text) == (uptime > 300))
+            let state = await AndroidAppReadiness.check(shell: shell)
+            #expect(state == (uptime > 300 ? .ready : .notYet))
+        }
     }
 
-    @Test func eachMissingPieceIsNotYet() async {
-        #expect(await AndroidAppReadiness.check(shell: AnswerShell(boot: "0"), storageReady: { true }) == .notYet)
-        #expect(await AndroidAppReadiness.check(shell: AnswerShell(boot: ""), storageReady: { true }) == .notYet)
-        #expect(await AndroidAppReadiness.check(shell: AnswerShell(home: "No activity found"), storageReady: { true }) == .notYet)
-        #expect(await AndroidAppReadiness.check(shell: AnswerShell(), storageReady: { false }) == .notYet)
-        #expect(await AndroidAppReadiness.check(shell: AnswerShell(), storageReady: { nil }) == .notYet)
-        let down = AnswerShell()
-        down.reachable = false
-        #expect(await AndroidAppReadiness.check(shell: down, storageReady: { true }) == .notYet)
+    @Test func setupIsOnlyAskedAfterBootStorageAndAValidHomePackage() async {
+        for boot in ["", "0", "1\n0"] {
+            let shell = AnswerShell(boot: boot, setup: "0")
+            #expect(await AndroidAppReadiness.check(shell: shell) == .notYet)
+            #expect(await shell.asked == ["boot"])
+        }
+        for home in [
+            "", "No activity found", "x; id/y", "com..home/y", "com.1home/y", "pkg/y",
+            "com.\(String(repeating: "x", count: 252))/y", AnswerShell.homeAnswer + "error",
+        ] {
+            let shell = AnswerShell(home: home, setup: "0")
+            #expect(await AndroidAppReadiness.check(shell: shell) == .notYet, "\(home)")
+            #expect(await shell.asked == ["boot", "storage", "home"])
+        }
     }
 
-    @Test func theHomeScreenMustHaveResumedAndItsResumeIsObserved() async {
-        // Another app, or nothing, resumed: not yet. The home activity resumed: ready.
-        let other = "topResumedActivity=ActivityRecord{1 u0 com.android.settings/.Settings t9}"
-        #expect(await AndroidAppReadiness.check(shell: AnswerShell(resumed: other), storageReady: { true }) == .notYet)
-        #expect(await AndroidAppReadiness.check(shell: AnswerShell(resumed: nil), storageReady: { true }) == .notYet)
-        // A package that only starts like the home's is not the home.
-        let lookalike = "ResumedActivity: ActivityRecord{1 u0 com.android.launcher3x/.Main t9}"
-        #expect(await AndroidAppReadiness.check(shell: AnswerShell(resumed: lookalike), storageReady: { true }) == .notYet)
-        // A line that is not about the resumed activity does not count: a stopped launcher is not resumed.
-        let stopped = "  * ActivityRecord{1 u0 com.android.launcher3/.Main t5} state=STOPPED"
-        #expect(await AndroidAppReadiness.check(shell: AnswerShell(resumed: stopped), storageReady: { true }) == .notYet)
-        // Also in the older form of the line.
-        let old = "  mResumedActivity: ActivityRecord{1 u0 com.android.launcher3/.Main t5}"
-        #expect(await AndroidAppReadiness.check(shell: AnswerShell(resumed: old), storageReady: { true }) == .ready)
+    @Test func onlyAnExplicitZeroEndsTheWaitForSetup() async {
+        for reached in [false, true] {
+            let unfinished = AnswerShell(setup: "0")
+            #expect(await AndroidAppReadiness.check(shell: unfinished, homeReached: reached) == .setupUnfinished)
+            #expect(await unfinished.asked == Array(steps.dropLast()))
+            for value in ["", "null", "2", "1\n0", "Error: no such user", "0"] {
+                let shell = AnswerShell(setup: value, failing: value == "0" ? "setup" : "")
+                #expect(await AndroidAppReadiness.check(shell: shell, homeReached: reached) == .notYet, "\(value)")
+                #expect(await shell.asked == Array(steps.dropLast()))
+            }
+        }
     }
 
-    @Test func theHomePackageIsTheLastLineOfTheResolveAnswer() {
-        #expect(AndroidAppReadiness.homePackage(in: AnswerShell.homeAnswer) == "com.android.launcher3")
-        #expect(AndroidAppReadiness.homePackage(in: "No activity found") == nil)
-        #expect(AndroidAppReadiness.homePackage(in: "") == nil)
-        #expect(AndroidAppReadiness.homePackage(in: "x; id/y") == nil)
+    @Test func theExactResolvedPackageMustBeOnAResumedActivityLine() async {
+        for line in [
+            "", "ResumedActivity: ActivityRecord{1 u0 com.android.launcher3x/.Main t9}",
+            "ResumedActivity: ActivityRecord{1 u0 comXandroidXlauncher3/.Main t9}",
+            "ResumedActivity: ActivityRecord{1 u0 other.com.android.launcher3/.Main t9}",
+            "topResumedActivity=other\n* ActivityRecord{1 u0 com.android.launcher3/.Main t5} state=STOPPED",
+        ] {
+            #expect(await AndroidAppReadiness.check(shell: AnswerShell(resumed: line)) == .notYet, "\(line)")
+        }
+        for line in [
+            "mResumedActivity: ActivityRecord{1 u0 com.android.launcher3/.Main t5}",
+            "topResumedActivity=ActivityRecord{com.android.launcher3/.Main t5}",
+        ] {
+            #expect(await AndroidAppReadiness.check(shell: AnswerShell(resumed: line)) == .ready)
+        }
+        let other = AnswerShell(home: "com.example.other/.Home", resumed: "ResumedActivity: {com.example.other/.Home}")
+        #expect(await AndroidAppReadiness.check(shell: other) == .ready)
     }
+}
+#endif
 
-    @Test func theSetupIsOnlyAskedOnceTheRestHolds() async {
-        let shell = AnswerShell(boot: "0", setup: "0")
-        _ = await AndroidAppReadiness.check(shell: shell, storageReady: { true })
-        #expect(shell.asked == [AndroidAppReadiness.bootCompletedCommand])
+struct AndroidAppReadinessTests {
+    @Test func aFailedOrIncompleteShellNeverClaimsReadinessOrSetup() async {
+        struct Shell: GuestShell {
+            let reply: GuestShellOutput?
+            func run(_ command: String, limit: Duration) async throws -> GuestShellOutput {
+                guard let reply else { throw AdbError.timedOut }
+                return reply
+            }
+        }
+        let replies: [GuestShellOutput?] = [
+            nil, .init(text: "ready\n", exitCode: nil), .init(text: "setup\n", exitCode: 1),
+            .init(text: "ready", exitCode: 0), .init(text: "setup\nready\n", exitCode: 0), .init(text: "", exitCode: 0),
+        ]
+        for reply in replies {
+            #expect(await AndroidAppReadiness.check(shell: Shell(reply: reply)) == .notYet)
+        }
     }
 }
 

@@ -32,64 +32,44 @@ public enum AndroidAppReadiness {
     public static let pollInterval = Duration.milliseconds(400)
     public static let limit = Duration.seconds(30)
 
-    static let bootCompletedCommand = "getprop sys.boot_completed"
-    static let homeCommand = "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME"
-    /// The first-run setup, for the user who is in the foreground (the shell's
-    /// own default is the system user).
-    static let setupCommand = "settings --user current get secure user_setup_complete"
-    /// Android's activity manager, whose resumed activity names what is in front.
-    static let resumedCommand = "dumpsys activity activities"
+    /// One adb shell per look. Stop at the first missing prerequisite, including
+    /// a failed resolver or activity dump that printed a plausible answer before
+    /// failing (`pipefail`). Keep the resolver's last nonempty line in sed's hold
+    /// space. It names HOME as package/class. Only the package is used, as
+    /// literal text in the foreground check.
+    private static let prerequisites = [
+        "set -o pipefail",
+        "set -f",
+        "boot=$(getprop sys.boot_completed) || exit 1",
+        #"set -- $boot; [ "$#" = 1 ] && [ "$1" = 1 ] || exit 1"#,
+        "\(InternalStorage.ready) || exit 1",
+        "home=$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME "
+            + #"| sed -nE '/./h; $ { x; s@^[[:space:]]*([A-Za-z][A-Za-z0-9_]*([.][A-Za-z][A-Za-z0-9_]*)+)/.*@\1@p; }') || exit 1"#,
+        #"[ -n "$home" ] && [ "${#home}" -le \#(AndroidComponent.longestPackageName) ] || exit 1"#,
+        "setup=$(settings --user current get secure user_setup_complete) || exit 1",
+        #"set -- $setup; [ "$#" = 1 ] || exit 1"#,
+        #"case "$1" in 0) echo setup; exit 0;; 1) ;; *) exit 1;; esac"#,
+    ].joined(separator: "; ")
 
-    /// One look: the boot is complete, the internal storage is up, a home
-    /// activity resolves, the first-run setup of the foreground user is done
-    /// (`1`; `0` is unfinished and says so), and that home activity has
-    /// resumed. Every question has to be asked and answered: a command that
-    /// cannot be asked, fails, or answers anything else is "not yet".
-    ///
-    /// The home activity's first resume is Android's own start being over (an
-    /// activity started before it is pushed behind it). For a caller that need
-    /// not wait for it (`homeReached`: the start is over, or was not the
-    /// caller's), another app in front is the normal state of a running
-    /// Android: that look is not made, and every other question still is.
-    public static func check(
-        shell: any GuestShell, storageReady: () async -> Bool?, homeReached: Bool = false
-    ) async -> State {
-        guard let boot = try? await shell.run(bootCompletedCommand, limit: .seconds(5)), boot.exitCode == 0,
-              boot.text.trimmingCharacters(in: .whitespacesAndNewlines) == "1"
+    /// Read the whole pipeline so an early match cannot close the pipe under
+    /// dumpsys. The package and the resume marker must occur on the same line.
+    private static let focus =
+        "dumpsys activity activities | grep -F esumedActivity "
+        + #"| grep -F -e " $home/" -e "{$home/" >/dev/null || exit 1"#
+
+    /// Until HOME first resumes, Android can push an app started by the caller
+    /// behind it. After that another app in front is normal. Both looks require
+    /// completed boot, mounted storage, a HOME activity and setup for the current
+    /// user. Only an explicit zero from the setting ends the wait for setup.
+    public static func check(shell: any GuestShell, homeReached: Bool = false) async -> State {
+        let command = homeReached ? prerequisites : "\(prerequisites); \(focus)"
+        guard let answer = try? await shell.run("\(command); echo ready", limit: .seconds(15)),
+            answer.exitCode == 0
         else { return .notYet }
-        guard await storageReady() == true else { return .notYet }
-        guard let home = try? await shell.run(homeCommand, limit: .seconds(5)), home.exitCode == 0,
-              let homePackage = homePackage(in: home.text)
-        else { return .notYet }
-        guard let setup = try? await shell.run(setupCommand, limit: .seconds(5)), setup.exitCode == 0 else { return .notYet }
-        switch setup.text.trimmingCharacters(in: .whitespacesAndNewlines) {
-        case "1": break
-        case "0": return .setupUnfinished
+        switch answer.text {
+        case "ready\n": return .ready
+        case "setup\n": return .setupUnfinished
         default: return .notYet
-        }
-        if homeReached { return .ready }
-        guard let activities = try? await shell.run(resumedCommand, limit: .seconds(10)), activities.exitCode == 0,
-              resumed(homePackage, in: activities.text)
-        else { return .notYet }
-        return .ready
-    }
-
-    /// The package of the home activity `cmd package resolve-activity --brief`
-    /// prints: its last line is `package/class`.
-    static func homePackage(in text: String) -> String? {
-        guard let line = text.split(whereSeparator: \.isNewline).last?.trimmingCharacters(in: .whitespaces),
-              let slash = line.firstIndex(of: "/")
-        else { return nil }
-        let package = String(line[..<slash])
-        return AndroidComponent.isPackageName(package) ? package : nil
-    }
-
-    /// Whether the activity manager says an activity of `package` is the
-    /// resumed one, in any of the lines that name it (`ResumedActivity`,
-    /// `topResumedActivity`, `mResumedActivity`).
-    static func resumed(_ package: String, in text: String) -> Bool {
-        text.split(whereSeparator: \.isNewline).contains { line in
-            line.contains("esumedActivity") && (line.contains(" \(package)/") || line.contains("{\(package)/"))
         }
     }
 
