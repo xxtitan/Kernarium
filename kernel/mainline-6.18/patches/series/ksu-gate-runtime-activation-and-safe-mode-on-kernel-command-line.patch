@@ -77,7 +77,7 @@ index 3f814046b67f838287fcd3224d32b507b27e5e05..a4a38177de289d91dc3760441546525c
  			unsigned int *type, unsigned int *code, int *value);
  #endif
 diff --git a/drivers/kernelsu/core/init.c b/drivers/kernelsu/core/init.c
-index 7796c504646c0fea16e1e17bcf9db0f6133ba82a..2babdb876051fc8cf62c80b80ebfb2da27ca3220 100644
+index 539edf12b1f7b812a84c52746f1c6f2edb9e7fbc..72d375d67234b53b44ed19782d2058e0f4f2b0ae 100644
 --- a/drivers/kernelsu/core/init.c
 +++ b/drivers/kernelsu/core/init.c
 @@ -65,6 +65,25 @@ __attribute__((naked)) int __init kernelsu_init_early(void)
@@ -186,7 +186,7 @@ index d469c21315c36948a4e715615615e6fb3c65baaa..8b882e0c9fa50d3049405b99f17e3f80
  void on_post_fs_data(void)
  {
 diff --git a/drivers/kernelsu/runtime/ksud_integration.c b/drivers/kernelsu/runtime/ksud_integration.c
-index fb4d7d1961fee34566bd0f6807106d0b7829e800..e9c38068475832ea13eb6279c649ad3cff3c0831 100644
+index b5617871d2fc759cbd8c826f2ec60be18435ee32..6eb5e9cbad3f7f453fff9028f92048d075f89c96 100644
 --- a/drivers/kernelsu/runtime/ksud_integration.c
 +++ b/drivers/kernelsu/runtime/ksud_integration.c
 @@ -2,6 +2,7 @@
@@ -313,7 +313,7 @@ index fb4d7d1961fee34566bd0f6807106d0b7829e800..e9c38068475832ea13eb6279c649ad3c
                  // after apply_kernelsu_rules, so that selinux_hide has its sepolicy backup
                  ksu_feature_apply_forced();
                  static_branch_disable(&is_init_second_stage_not_executed);
-@@ -484,6 +573,8 @@ int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *v
+@@ -505,6 +594,8 @@ bool ksu_is_fastbootd_requested(void)
  bool ksu_is_safe_mode()
  {
      static bool safe_mode = false;
@@ -322,7 +322,7 @@ index fb4d7d1961fee34566bd0f6807106d0b7829e800..e9c38068475832ea13eb6279c649ad3c
      if (safe_mode) {
          // don't need to check again, userspace may call multiple times
          return true;
-@@ -532,6 +623,10 @@ void ksu_handle_vfs_fstat(int fd, loff_t *kstat_size_ptr)
+@@ -553,6 +644,10 @@ void ksu_handle_vfs_fstat(int fd, loff_t *kstat_size_ptr)
  // ksud: module support
  void __init ksu_ksud_init()
  {

@@ -252,8 +252,8 @@ class PinTests(unittest.TestCase):
         text = self.path.read_text(encoding="utf-8")
         self.assertIsNone(re.search(r"https?:|git@|\.com|\.org|/Users/|/home/|/Volumes/", text))
         pin = ksu_image.read_pin(self.path, ValueError)
-        self.assertEqual(pin.kernelsu_version, "v3.3.1")
-        self.assertEqual(pin.kernelsu_version_code, 32680)
+        self.assertEqual(pin.kernelsu_version, "v3.3.2")
+        self.assertEqual(pin.kernelsu_version_code, 32767)
 
     def test_ksu_files_are_excluded_from_android_release_input_trees(self) -> None:
         rows = release_inputs.read_rows(ROOT / release_inputs.LIST_RELATIVE)
@@ -271,7 +271,7 @@ class PinTests(unittest.TestCase):
         for label, edit in (
             ("schema", lambda t: t.replace("SCHEMA=1", "SCHEMA=2")),
             ("name", lambda t: t.replace("'KernelSU'", "'Other'")),
-            ("version", lambda t: t.replace("'v3.3.1'", "'3.3.1'")),
+            ("version", lambda t: t.replace("LINEAGE24_KERNELSU_VERSION='v", "LINEAGE24_KERNELSU_VERSION='")),
             ("digest", lambda t: re.sub(r"[0-9a-f]{64}", "abc", t, count=1)),
             ("zero size", lambda t: re.sub(r"APK_SIZE=[0-9]+", "APK_SIZE=0", t)),
         ):

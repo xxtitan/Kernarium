@@ -3,7 +3,7 @@ From: Goodman <sorgudman@gmail.com>
 Date: Thu, 3 Dec 2026 00:54:59 +0800
 Subject: [PATCH] ksu: import upstream KernelSU core for built-in Darwin UML
 
-Import KernelSU (v3.3.1 / 32680) with susfs4ksu v2.4.0 integration as an
+Import KernelSU (v3.3.2 / 32767) with susfs4ksu v2.4.0 integration as an
 opt-in built-in subsystem for Darwin arm64 UML Android guests without
 loadable modules or kprobes.
 ---
@@ -11,13 +11,13 @@ loadable modules or kprobes.
  drivers/Makefile                             |    1 +
  drivers/kernelsu/Kconfig                     |  136 +
  drivers/kernelsu/LICENSE                     |  339 +++
- drivers/kernelsu/Makefile                    |   58 +
- drivers/kernelsu/core/init.c                 |  184 ++
+ drivers/kernelsu/Makefile                    |   60 +
+ drivers/kernelsu/core/init.c                 |  185 ++
  drivers/kernelsu/feature/adb_root.c          |  217 ++
  drivers/kernelsu/feature/adb_root.h          |   11 +
  drivers/kernelsu/feature/kernel_umount.c     |  114 +
  drivers/kernelsu/feature/kernel_umount.h     |   23 +
- drivers/kernelsu/feature/module_blacklist.c  |   92 +
+ drivers/kernelsu/feature/module_blacklist.c  |   96 +
  drivers/kernelsu/feature/module_blacklist.h  |   13 +
  drivers/kernelsu/feature/selinux_hide.c      |  174 ++
  drivers/kernelsu/feature/selinux_hide.h      |   10 +
@@ -27,68 +27,72 @@ loadable modules or kprobes.
  drivers/kernelsu/feature/sucompat.h          |   17 +
  drivers/kernelsu/feature/sulog.c             |   66 +
  drivers/kernelsu/feature/sulog.h             |   10 +
- drivers/kernelsu/hook/setuid_hook.c          |  164 ++
+ drivers/kernelsu/hook/setuid_hook.c          |  162 ++
  drivers/kernelsu/hook/setuid_hook.h          |   10 +
- drivers/kernelsu/hook/tp_marker.c            |  171 ++
+ drivers/kernelsu/hook/tp_marker.c            |  162 ++
  drivers/kernelsu/hook/tp_marker.h            |   47 +
- drivers/kernelsu/include/arch.h              |  108 +
+ drivers/kernelsu/include/arch.h              |  111 +
  drivers/kernelsu/include/klog.h              |   11 +
  drivers/kernelsu/include/ksu.h               |   29 +
- drivers/kernelsu/include/util.h              |   87 +
+ drivers/kernelsu/include/util.h              |   94 +
+ drivers/kernelsu/infra/btf_parser.h          |   15 +
  drivers/kernelsu/infra/event_queue.c         |  407 +++
  drivers/kernelsu/infra/event_queue.h         |   63 +
- drivers/kernelsu/infra/file_wrapper.c        |  593 ++++
+ drivers/kernelsu/infra/file_wrapper.c        |  600 ++++
  drivers/kernelsu/infra/file_wrapper.h        |   10 +
  drivers/kernelsu/infra/seccomp_cache.c       |   65 +
  drivers/kernelsu/infra/seccomp_cache.h       |   10 +
  drivers/kernelsu/infra/su_mount_ns.c         |  163 ++
  drivers/kernelsu/infra/su_mount_ns.h         |   17 +
- drivers/kernelsu/infra/symbol_resolver.c     |  189 ++
- drivers/kernelsu/infra/symbol_resolver.h     |    8 +
+ drivers/kernelsu/infra/symbol_resolver.c     |  391 +++
+ drivers/kernelsu/infra/symbol_resolver.h     |   11 +
  drivers/kernelsu/manager/apk_sign.c          |  329 +++
  drivers/kernelsu/manager/apk_sign.h          |    9 +
- drivers/kernelsu/manager/manager_identity.h  |   73 +
+ drivers/kernelsu/manager/manager_identity.h  |   70 +
  drivers/kernelsu/manager/manager_observer.h  |   18 +
- drivers/kernelsu/manager/pkg_observer.c      |  167 ++
- drivers/kernelsu/manager/throne_tracker.c    |  371 +++
+ drivers/kernelsu/manager/pkg_observer.c      |  174 ++
+ drivers/kernelsu/manager/throne_tracker.c    |  388 +++
  drivers/kernelsu/manager/throne_tracker.h    |   26 +
- drivers/kernelsu/policy/allowlist.c          |  634 +++++
- drivers/kernelsu/policy/allowlist.h          |   64 +
+ drivers/kernelsu/policy/allowlist.c          |  699 +++++
+ drivers/kernelsu/policy/allowlist.h          |   66 +
  drivers/kernelsu/policy/app_profile.c        |  213 ++
  drivers/kernelsu/policy/app_profile.h        |   13 +
  drivers/kernelsu/policy/feature.c            |  303 +++
  drivers/kernelsu/policy/feature.h            |   38 +
+ drivers/kernelsu/policy/uid_policy.c         |  162 ++
+ drivers/kernelsu/policy/uid_policy.h         |   19 +
  drivers/kernelsu/runtime/boot_event.c        |   78 +
  drivers/kernelsu/runtime/ksud.h              |   50 +
- drivers/kernelsu/runtime/ksud_boot.h         |   17 +
- drivers/kernelsu/runtime/ksud_integration.c  |  542 ++++
- drivers/kernelsu/selinux/rules.c             |  536 ++++
+ drivers/kernelsu/runtime/ksud_boot.h         |   18 +
+ drivers/kernelsu/runtime/ksud_integration.c  |  563 ++++
+ drivers/kernelsu/selinux/inode.c             |   93 +
+ drivers/kernelsu/selinux/rules.c             |  547 ++++
  drivers/kernelsu/selinux/selinux.c           |  326 +++
- drivers/kernelsu/selinux/selinux.h           |   53 +
- drivers/kernelsu/selinux/sepolicy.c          |  994 +++++++
- drivers/kernelsu/selinux/sepolicy.h          |   40 +
+ drivers/kernelsu/selinux/selinux.h           |   79 +
+ drivers/kernelsu/selinux/sepolicy.c          | 1046 +++++++
+ drivers/kernelsu/selinux/sepolicy.h          |   46 +
  drivers/kernelsu/sulog/event.c               |  319 +++
  drivers/kernelsu/sulog/event.h               |   23 +
  drivers/kernelsu/sulog/fd.c                  |   96 +
  drivers/kernelsu/sulog/fd.h                  |    8 +
- drivers/kernelsu/supercall/dispatch.c        |  973 +++++++
- drivers/kernelsu/supercall/internal.h        |   18 +
- drivers/kernelsu/supercall/perm.c            |   30 +
+ drivers/kernelsu/supercall/dispatch.c        | 1100 ++++++++
+ drivers/kernelsu/supercall/internal.h        |   19 +
+ drivers/kernelsu/supercall/perm.c            |   38 +
  drivers/kernelsu/supercall/supercall.c       |  142 +
  drivers/kernelsu/supercall/supercall.h       |   30 +
- drivers/kernelsu/uapi/app_profile.h          |   67 +
- drivers/kernelsu/uapi/feature.h              |   16 +
- drivers/kernelsu/uapi/ksu.h                  |   10 +
- drivers/kernelsu/uapi/selinux.h              |   31 +
- drivers/kernelsu/uapi/sulog.h                |   32 +
- drivers/kernelsu/uapi/supercall.h            |  189 ++
+ drivers/kernelsu/uapi/app_profile.h          |   68 +
+ drivers/kernelsu/uapi/feature.h              |   17 +
+ drivers/kernelsu/uapi/ksu.h                  |   11 +
+ drivers/kernelsu/uapi/selinux.h              |   32 +
+ drivers/kernelsu/uapi/sulog.h                |   33 +
+ drivers/kernelsu/uapi/supercall.h            |  258 ++
  fs/Makefile                                  |    3 +
  fs/namespace.c                               |   58 +
  fs/statfs.c                                  |   12 +
  fs/susfs.c                                   | 2561 ++++++++++++++++++
  include/linux/susfs.h                        |  261 ++
  include/linux/susfs_def.h                    |  172 ++
- 81 files changed, 13939 insertions(+)
+ 85 files changed, 14861 insertions(+)
  create mode 100644 drivers/kernelsu/Kconfig
  create mode 100644 drivers/kernelsu/LICENSE
  create mode 100644 drivers/kernelsu/Makefile
@@ -115,6 +119,7 @@ loadable modules or kprobes.
  create mode 100644 drivers/kernelsu/include/klog.h
  create mode 100644 drivers/kernelsu/include/ksu.h
  create mode 100644 drivers/kernelsu/include/util.h
+ create mode 100644 drivers/kernelsu/infra/btf_parser.h
  create mode 100644 drivers/kernelsu/infra/event_queue.c
  create mode 100644 drivers/kernelsu/infra/event_queue.h
  create mode 100644 drivers/kernelsu/infra/file_wrapper.c
@@ -138,10 +143,13 @@ loadable modules or kprobes.
  create mode 100644 drivers/kernelsu/policy/app_profile.h
  create mode 100644 drivers/kernelsu/policy/feature.c
  create mode 100644 drivers/kernelsu/policy/feature.h
+ create mode 100644 drivers/kernelsu/policy/uid_policy.c
+ create mode 100644 drivers/kernelsu/policy/uid_policy.h
  create mode 100644 drivers/kernelsu/runtime/boot_event.c
  create mode 100644 drivers/kernelsu/runtime/ksud.h
  create mode 100644 drivers/kernelsu/runtime/ksud_boot.h
  create mode 100644 drivers/kernelsu/runtime/ksud_integration.c
+ create mode 100644 drivers/kernelsu/selinux/inode.c
  create mode 100644 drivers/kernelsu/selinux/rules.c
  create mode 100644 drivers/kernelsu/selinux/selinux.c
  create mode 100644 drivers/kernelsu/selinux/selinux.h
@@ -678,10 +686,10 @@ index 0000000000000000000000000000000000000000..d159169d1050894d3ea3b98e1c965c40
 +Public License instead of this License.
 diff --git a/drivers/kernelsu/Makefile b/drivers/kernelsu/Makefile
 new file mode 100644
-index 0000000000000000000000000000000000000000..efca2271d1f9f2bd405d7277e67d099716294832
+index 0000000000000000000000000000000000000000..6e88bb558869f58b9a363d2ee86f2ad62145035a
 --- /dev/null
 +++ b/drivers/kernelsu/Makefile
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,60 @@
 +# SPDX-License-Identifier: GPL-2.0
 +kernelsu-objs := core/init.o
 +
@@ -707,10 +715,12 @@ index 0000000000000000000000000000000000000000..efca2271d1f9f2bd405d7277e67d0997
 +kernelsu-objs += policy/allowlist.o
 +kernelsu-objs += policy/app_profile.o
 +kernelsu-objs += policy/feature.o
++kernelsu-objs += policy/uid_policy.o
 +
 +kernelsu-objs += runtime/boot_event.o
 +kernelsu-objs += runtime/ksud_integration.o
 +
++kernelsu-objs += selinux/inode.o
 +kernelsu-objs += selinux/selinux.o
 +kernelsu-objs += selinux/rules.o
 +kernelsu-objs += selinux/sepolicy.o
@@ -730,7 +740,7 @@ index 0000000000000000000000000000000000000000..efca2271d1f9f2bd405d7277e67d0997
 +ccflags-y += -I$(objtree)/security/selinux -include $(srctree)/include/uapi/asm-generic/errno.h
 +ccflags-y += -I$(src) -I$(src)/include
 +
-+ccflags-y += -DKSU_VERSION=32680
++ccflags-y += -DKSU_VERSION=32767
 +ccflags-y += -DKSU_PACKAGE_NAME=\"me.weishu.kernelsu\"
 +ccflags-y += -DEXPECTED_SIZE=0x033b
 +ccflags-y += -DEXPECTED_HASH=\"c371061b19d8c7d7d6133c6a9bafe198fa944e50c1b31c9d8daa8d7f1fc2d2d6\"
@@ -742,10 +752,10 @@ index 0000000000000000000000000000000000000000..efca2271d1f9f2bd405d7277e67d0997
 +obj-$(CONFIG_KSU) += kernelsu.o
 diff --git a/drivers/kernelsu/core/init.c b/drivers/kernelsu/core/init.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..7796c504646c0fea16e1e17bcf9db0f6133ba82a
+index 0000000000000000000000000000000000000000..539edf12b1f7b812a84c52746f1c6f2edb9e7fbc
 --- /dev/null
 +++ b/drivers/kernelsu/core/init.c
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,185 @@
 +#include <linux/export.h>
 +#include <linux/fs.h>
 +#include <linux/kobject.h>
@@ -849,6 +859,7 @@ index 0000000000000000000000000000000000000000..7796c504646c0fea16e1e17bcf9db0f6
 +        return -ENOSYS;
 +    }
 +
++    pr_info("initializing symbol resolver\n");
 +    ksu_init_symbol_resolver();
 +
 +#ifdef CONFIG_KSU_SUSFS
@@ -1321,10 +1332,10 @@ index 0000000000000000000000000000000000000000..e544895574097793d8ca40b9a7780405
 +#endif
 diff --git a/drivers/kernelsu/feature/module_blacklist.c b/drivers/kernelsu/feature/module_blacklist.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..859379fbdf6f4977e841992cdfe7f9767d44d454
+index 0000000000000000000000000000000000000000..213cb466833e0508ade49b40a12536894f27dd9e
 --- /dev/null
 +++ b/drivers/kernelsu/feature/module_blacklist.c
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,96 @@
 +#include <asm/barrier.h>
 +#include <linux/init.h>
 +#include <linux/moduleparam.h>
@@ -1345,6 +1356,10 @@ index 0000000000000000000000000000000000000000..859379fbdf6f4977e841992cdfe7f976
 +// which flows in through ksu_config (boot-patch / boot-patch-v2) or the kernel
 +// cmdline (built-in). Names use the kernel form (underscores, e.g.
 +// `oplus_secure_guard`).
++//
++// Developer only: a blocked module fails to load with EPERM, which first stage
++// init treats as fatal for anything in modules.load / modules.load.recovery
++// that is not in modules.blocklist. Picking safe names is up to the user.
 +
 +static char block_modules[256];
 +
@@ -2140,10 +2155,10 @@ index 0000000000000000000000000000000000000000..77ccd60e00e56896670b49ab7659671a
 +#endif
 diff --git a/drivers/kernelsu/hook/setuid_hook.c b/drivers/kernelsu/hook/setuid_hook.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..1f1e91be91ece823397f04904c7d7b144d4b9e13
+index 0000000000000000000000000000000000000000..a5ff8c4e55fed3e80a1abccf9083f52459386854
 --- /dev/null
 +++ b/drivers/kernelsu/hook/setuid_hook.c
-@@ -0,0 +1,164 @@
+@@ -0,0 +1,162 @@
 +#include <linux/compiler.h>
 +#include <linux/version.h>
 +#include <linux/slab.h>
@@ -2195,7 +2210,6 @@ index 0000000000000000000000000000000000000000..1f1e91be91ece823397f04904c7d7b14
 +    // - Disable seccomp restriction for KSU manager since running with "su" will disable seccomp anyway
 +    if (likely(ksu_is_manager_appid_valid()) && unlikely(is_uid_manager(ruid))) {
 +        disable_seccomp();
-+        pr_info("install fd for manager: %d\n", ruid);
 +        ksu_install_fd();
 +        return 0;
 +    }
@@ -2245,7 +2259,6 @@ index 0000000000000000000000000000000000000000..1f1e91be91ece823397f04904c7d7b14
 +    // - Disable seccomp restriction for KSU manager since running with "su" will disable seccomp anyway
 +    if (likely(ksu_is_manager_appid_valid()) && unlikely(is_uid_manager(ruid))) {
 +        disable_seccomp();
-+        pr_info("install fd for manager: %d\n", ruid);
 +        ksu_install_fd();
 +        return 0;
 +    }
@@ -2326,10 +2339,10 @@ index 0000000000000000000000000000000000000000..b84862386de114396368a8373323da10
 +#endif
 diff --git a/drivers/kernelsu/hook/tp_marker.c b/drivers/kernelsu/hook/tp_marker.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..c78bbbdd930a452f359aca054f945e51b43c4a79
+index 0000000000000000000000000000000000000000..61935e3c6ed8cf0aa38eac1ff1ce35a0d6abbf9b
 --- /dev/null
 +++ b/drivers/kernelsu/hook/tp_marker.c
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,162 @@
 +#include "hook/tp_marker.h"
 +
 +#include "linux/cred.h"
@@ -2339,7 +2352,6 @@ index 0000000000000000000000000000000000000000..c78bbbdd930a452f359aca054f945e51
 +#include <linux/sched/task.h>
 +
 +#include "policy/allowlist.h"
-+#include "klog.h" // IWYU pragma: keep
 +#include "selinux/selinux.h"
 +
 +// Tracepoint registration count management
@@ -2400,13 +2412,11 @@ index 0000000000000000000000000000000000000000..c78bbbdd930a452f359aca054f945e51
 +void ksu_mark_all_process(void)
 +{
 +    handle_process_mark(true);
-+    pr_info("tp_marker: mark all user process done!\n");
 +}
 +
 +void ksu_unmark_all_process(void)
 +{
 +    handle_process_mark(false);
-+    pr_info("tp_marker: unmark all user process done!\n");
 +}
 +
 +void ksu_mark_running_process_locked(void)
@@ -2427,10 +2437,8 @@ index 0000000000000000000000000000000000000000..c78bbbdd930a452f359aca054f945e51
 +        bool is_init = t->pid == 1;
 +        if (ksu_root_process || is_zygote_process || is_shell || is_init || ksu_is_allow_uid(uid)) {
 +            ksu_set_task_tracepoint_flag(t);
-+            pr_info("tp_marker: mark process: pid:%d, uid: %d, comm:%s\n", t->pid, uid, t->comm);
 +        } else {
 +            ksu_clear_task_tracepoint_flag(t);
-+            pr_info("tp_marker: unmark process: pid:%d, uid: %d, comm:%s\n", t->pid, uid, t->comm);
 +        }
 +        put_cred(cred);
 +    }
@@ -2443,8 +2451,6 @@ index 0000000000000000000000000000000000000000..c78bbbdd930a452f359aca054f945e51
 +    spin_lock_irqsave(&tracepoint_reg_lock, flags);
 +    if (tracepoint_reg_count <= 1) {
 +        ksu_mark_running_process_locked();
-+    } else {
-+        pr_info("tp_marker: not mark running process since syscall tracepoint is in use\n");
 +    }
 +    spin_unlock_irqrestore(&tracepoint_reg_lock, flags);
 +}
@@ -2488,10 +2494,8 @@ index 0000000000000000000000000000000000000000..c78bbbdd930a452f359aca054f945e51
 +        rcu_read_unlock();
 +        if (mark) {
 +            ksu_set_task_tracepoint_flag(task);
-+            pr_info("tp_marker: marked task pid=%d comm=%s\n", pid, task->comm);
 +        } else {
 +            ksu_clear_task_tracepoint_flag(task);
-+            pr_info("tp_marker: unmarked task pid=%d comm=%s\n", pid, task->comm);
 +        }
 +        put_task_struct(task);
 +        ret = 0;
@@ -2556,10 +2560,10 @@ index 0000000000000000000000000000000000000000..c4e3691538365710462ccfcad839ce22
 +#endif
 diff --git a/drivers/kernelsu/include/arch.h b/drivers/kernelsu/include/arch.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..7291a51f86d51b03831fd76ed56c802d19a24103
+index 0000000000000000000000000000000000000000..1ed9a8324a4391d089a84d08588aa511adceb0b1
 --- /dev/null
 +++ b/drivers/kernelsu/include/arch.h
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,111 @@
 +#ifndef __KSU_H_ARCH
 +#define __KSU_H_ARCH
 +
@@ -2571,6 +2575,9 @@ index 0000000000000000000000000000000000000000..7291a51f86d51b03831fd76ed56c802d
 +#if defined(__aarch64__)
 +
 +#define __PT_PARM1_REG regs[0]
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 3, 0)
++#define __PT_SYSCALL_PARM1_REG orig_x0
++#endif
 +#define __PT_PARM2_REG regs[1]
 +#define __PT_PARM3_REG regs[2]
 +#define __PT_SYSCALL_PARM4_REG regs[3]
@@ -2638,7 +2645,7 @@ index 0000000000000000000000000000000000000000..7291a51f86d51b03831fd76ed56c802d
 +#error "Unsupported arch"
 +#endif
 +
-+/* allow some architecutres to override `struct pt_regs` */
++/* allow some architectures to override `struct pt_regs` */
 +#ifndef __PT_REGS_CAST
 +#define __PT_REGS_CAST(x) (x)
 +#endif
@@ -2722,10 +2729,10 @@ index 0000000000000000000000000000000000000000..7f2870a89e4f807273143d0da78e2803
 +#endif
 diff --git a/drivers/kernelsu/include/util.h b/drivers/kernelsu/include/util.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..5e8672d84440fa3e55ef97d934b97a13274b0b6a
+index 0000000000000000000000000000000000000000..efad22876b3df287145e10df0770eb702b6ecf53
 --- /dev/null
 +++ b/drivers/kernelsu/include/util.h
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,94 @@
 +#ifndef __KSU_H_UTIL
 +#define __KSU_H_UTIL
 +
@@ -2739,6 +2746,7 @@ index 0000000000000000000000000000000000000000..5e8672d84440fa3e55ef97d934b97a13
 +#include <linux/ptrace.h>
 +
 +#include "arch.h"
++#include "avc.h"
 +
 +#ifdef CONFIG_UML
 +#define ksu_close_fd(fd) ((void)close_fd(fd))
@@ -2812,6 +2820,33 @@ index 0000000000000000000000000000000000000000..5e8672d84440fa3e55ef97d934b97a13
 +    return f;
 +}
 +
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
++#define ksu_avc_has_perm_compat(...) avc_has_perm(__VA_ARGS__)
++#else
++#define ksu_avc_has_perm_compat(...) avc_has_perm(&selinux_state, __VA_ARGS__)
++#endif
++
++#endif
+diff --git a/drivers/kernelsu/infra/btf_parser.h b/drivers/kernelsu/infra/btf_parser.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..e74629bf56c14b5205db7f6c9e79689a17e516de
+--- /dev/null
++++ b/drivers/kernelsu/infra/btf_parser.h
+@@ -0,0 +1,15 @@
++#ifndef __KSU_BTF_PARSER_H
++#define __KSU_BTF_PARSER_H
++
++#include <linux/types.h>
++
++#if defined(MODULE) && defined(CONFIG_DEBUG_INFO_BTF)
++
++struct ksu_btf_field {
++    u32 offset;
++    u32 struct_size;
++};
++
++int ksu_btf_field(const char *structure, const char *member, u32 kind, u32 size, struct ksu_btf_field *field);
++#endif
 +#endif
 diff --git a/drivers/kernelsu/infra/event_queue.c b/drivers/kernelsu/infra/event_queue.c
 new file mode 100644
@@ -3297,10 +3332,10 @@ index 0000000000000000000000000000000000000000..b12f8c3ef05f126aaaede05f1dc897a0
 +#endif // KSU_EVENT_QUEUE_H
 diff --git a/drivers/kernelsu/infra/file_wrapper.c b/drivers/kernelsu/infra/file_wrapper.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..7372df02153fda84cdfabef90482eb86a87db16e
+index 0000000000000000000000000000000000000000..795d94dab42b21e8f348169de1decdb86ae94c25
 --- /dev/null
 +++ b/drivers/kernelsu/infra/file_wrapper.c
-@@ -0,0 +1,593 @@
+@@ -0,0 +1,600 @@
 +#include <linux/gfp.h>
 +#include <linux/fdtable.h>
 +#include <linux/export.h>
@@ -3343,6 +3378,8 @@ index 0000000000000000000000000000000000000000..7372df02153fda84cdfabef90482eb86
 +        filp_close(orig_file, current->files);
 +        return PTR_ERR(wrapper);
 +    }
++    // The wrapper holds its own reference to orig_file.
++    fput(orig_file);
 +    fp->private_data = wrapper;
 +    const struct file_operations *new_fops = fops_get(&wrapper->ops);
 +    replace_fops(fp, new_fops);
@@ -3839,12 +3876,17 @@ index 0000000000000000000000000000000000000000..7372df02153fda84cdfabef90482eb86
 +    struct inode *wrapper_inode = file_inode(wrapper_file);
 +    // libc's stdio relies on the fstat() result of the fd to determine its buffer type.
 +    wrapper_inode->i_mode = file_inode(orig_file)->i_mode;
-+    struct inode_security_struct *wrapper_sec = selinux_inode(wrapper_inode);
-+    // Use ksu_file_sid to bypass SELinux check.
-+    // When we call `su` from terminal app, this is useful.
-+    if (wrapper_sec) {
-+        wrapper_sec->sid = ksu_file_sid;
++    // Use ksu_file_sid to bypass SELinux check
++
++    // We use ksu_selinux_inode and lookup btf to workaround 6.6's ABI changes
++    // See more: https://android.googlesource.com/kernel/common/+/41c5b269af8b1f0bffcab7766a793f294ae6764e
++    struct inode_security_struct *wrapper_sec = ksu_selinux_inode(wrapper_inode);
++    if (IS_ERR(wrapper_sec)) {
++        ret = PTR_ERR(wrapper_sec);
++        goto out_put_wrapper_file;
 +    }
++    if (wrapper_sec)
++        wrapper_sec->sid = ksu_file_sid;
 +    // Install open file operation for inode.
 +    wrapper_inode->i_fop = &ksu_file_wrapper_inode_fops;
 +
@@ -4191,12 +4233,17 @@ index 0000000000000000000000000000000000000000..2411e6190c713f1cd7cd860ff22b6b27
 +#endif
 diff --git a/drivers/kernelsu/infra/symbol_resolver.c b/drivers/kernelsu/infra/symbol_resolver.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..f9576695972b0aba65189c5126d256720675e7a7
+index 0000000000000000000000000000000000000000..cba5c7c3ca6697b66f2e65e4f9f57278a88232d5
 --- /dev/null
 +++ b/drivers/kernelsu/infra/symbol_resolver.c
-@@ -0,0 +1,189 @@
+@@ -0,0 +1,391 @@
++#include <linux/bsearch.h>
 +#include <linux/kallsyms.h>
 +#include <linux/module.h>
++#include <linux/mm.h>
++#include <linux/sched/signal.h>
++#include <linux/slab.h>
++#include <linux/sort.h>
 +#include <linux/string.h>
 +#include <linux/version.h>
 +
@@ -4241,7 +4288,7 @@ index 0000000000000000000000000000000000000000..f9576695972b0aba65189c5126d25672
 +static int find_kernel_symbol_exact_cb(void *data, unsigned long addr)
 +{
 +    *(unsigned long *)data = addr;
-+    return 0;
++    return 1;
 +}
 +#endif
 +
@@ -4369,6 +4416,203 @@ index 0000000000000000000000000000000000000000..f9576695972b0aba65189c5126d25672
 +#endif
 +}
 +
++struct ksu_batch_entry {
++    const char *name;
++    unsigned long addr;
++    u32 idx;
++};
++
++struct ksu_batch_ctx {
++    struct ksu_batch_entry *entries; // sorted by name
++    u32 count;
++    u32 remaining;
++    char key[KSYM_NAME_LEN];
++};
++
++static int ksu_batch_entry_cmp(const void *a, const void *b)
++{
++    return strcmp(((const struct ksu_batch_entry *)a)->name, ((const struct ksu_batch_entry *)b)->name);
++}
++
++static int ksu_batch_key_cmp(const void *key, const void *elt)
++{
++    return strcmp(key, ((const struct ksu_batch_entry *)elt)->name);
++}
++
++/*
++ * Match one kallsyms entry against the requested names. Same rule as
++ * ksuinit's /proc/kallsyms walk: the kernel name is cut at the first '$',
++ * else at ".llvm.", and the first match in kallsyms order wins.
++ * Returns 1 to stop the walk once every name is resolved.
++ */
++static int ksu_batch_match(struct ksu_batch_ctx *ctx, const char *name, unsigned long addr)
++{
++    struct ksu_batch_entry *e, *end = ctx->entries + ctx->count;
++    const char *cut, *key = name;
++    size_t len;
++
++    if (fatal_signal_pending(current))
++        return -EINTR;
++    if (!name || !addr)
++        return 0;
++
++    cut = strchr(name, '$');
++    if (!cut)
++        cut = strstr(name, ".llvm.");
++    if (cut) {
++        len = cut - name;
++        if (!len || len >= sizeof(ctx->key))
++            return 0;
++        memcpy(ctx->key, name, len);
++        ctx->key[len] = '\0';
++        key = ctx->key;
++    }
++
++    e = bsearch(key, ctx->entries, ctx->count, sizeof(*e), ksu_batch_key_cmp);
++    if (!e)
++        return 0;
++    // The same name may be requested more than once.
++    while (e > ctx->entries && !strcmp(e[-1].name, key))
++        e--;
++    for (; e < end && !strcmp(e->name, key); e++) {
++        if (!e->addr) {
++            e->addr = addr;
++            ctx->remaining--;
++        }
++    }
++    return ctx->remaining ? 0 : 1;
++}
++
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
++static int ksu_batch_cb(void *data, const char *name, unsigned long addr)
++{
++    return ksu_batch_match(data, name, addr);
++}
++#else
++static int ksu_batch_cb(void *data, const char *name, struct module *mod, unsigned long addr)
++{
++    // vmlinux symbols come first; like ksuinit, stop at module symbols.
++    if (mod)
++        return 1;
++    return ksu_batch_match(data, name, addr);
++}
++#endif
++
++#if HAVE_ON_EACH_MATCH_SYMBOL
++// Equal names are ordered by address, i.e. kallsyms order: keep the first.
++static int ksu_first_match_cb(void *data, unsigned long addr)
++{
++    *(unsigned long *)data = addr;
++    return 1;
++}
++
++// Indexed per-name lookups, which also strip ".llvm." where the kernel does.
++static __nocfi int ksu_batch_lookup_indexed(struct ksu_batch_ctx *ctx)
++{
++    u32 i;
++
++    if (!kallsyms_on_each_match_symbol_fn)
++        return 0;
++    for (i = 0; i < ctx->count && ctx->remaining; i++) {
++        struct ksu_batch_entry *e = &ctx->entries[i];
++
++        if (e->addr)
++            continue;
++        kallsyms_on_each_match_symbol_fn(ksu_first_match_cb, e->name, &e->addr);
++        if (!e->addr)
++            continue;
++        ctx->remaining--;
++        // Duplicate requests share the result.
++        while (i + 1 < ctx->count && !strcmp(ctx->entries[i + 1].name, e->name)) {
++            ctx->entries[++i].addr = e->addr;
++            ctx->remaining--;
++        }
++        if (fatal_signal_pending(current))
++            return -EINTR;
++    }
++    return 0;
++}
++#endif
++
++/*
++ * Resolve @count kernel image symbols. NULL entries in @names are skipped.
++ * @addrs[i] is 0 for names that do not resolve. Returns the number of
++ * resolved names, or -errno.
++ *
++ * 6.1+ kernels index kallsyms by name, so names are looked up one by one
++ * there; whatever that misses ('$' suffixes, ".llvm." on 6.12+, unknown
++ * names) and every name on older kernels, where a lookup by name is a linear
++ * scan, is resolved by a single kallsyms walk.
++ */
++int __nocfi ksu_lookup_kernel_symbols(const char *const *names, unsigned long *addrs, u32 count)
++{
++    struct ksu_batch_ctx *ctx;
++    int ret = 0;
++    u32 i, n = 0;
++
++    ctx = kzalloc(sizeof(*ctx), GFP_KERNEL);
++    if (!ctx)
++        return -ENOMEM;
++    ctx->entries = kvmalloc_array(count, sizeof(*ctx->entries), GFP_KERNEL);
++    if (!ctx->entries) {
++        kfree(ctx);
++        return -ENOMEM;
++    }
++
++    for (i = 0; i < count; i++) {
++        addrs[i] = 0;
++        if (!names[i])
++            continue;
++        ctx->entries[n].name = names[i];
++        ctx->entries[n].addr = 0;
++        ctx->entries[n].idx = i;
++        n++;
++    }
++    ctx->count = n;
++    ctx->remaining = n;
++    sort(ctx->entries, n, sizeof(*ctx->entries), ksu_batch_entry_cmp, NULL);
++
++#if HAVE_ON_EACH_MATCH_SYMBOL
++    if (n)
++        ret = ksu_batch_lookup_indexed(ctx);
++#endif
++
++    if (ret >= 0 && ctx->remaining) {
++#if !ALWAYS_HAVE_ON_EACH_SYMBOL
++        if (kallsyms_on_each_symbol_fn) {
++            ret = kallsyms_on_each_symbol_fn(ksu_batch_cb, ctx);
++        } else {
++            // No kallsyms walker: fall back to exact per-name lookups.
++            for (i = 0; i < n; i++) {
++                if (ctx->entries[i].addr)
++                    continue;
++                ctx->entries[i].addr = find_kernel_symbol_exact(ctx->entries[i].name);
++                if (fatal_signal_pending(current)) {
++                    ret = -EINTR;
++                    break;
++                }
++                cond_resched();
++            }
++        }
++#else
++        ret = kallsyms_on_each_symbol(ksu_batch_cb, ctx);
++#endif
++    }
++
++    if (ret >= 0) {
++        ret = 0;
++        for (i = 0; i < n; i++) {
++            addrs[ctx->entries[i].idx] = ctx->entries[i].addr;
++            if (ctx->entries[i].addr)
++                ret++;
++        }
++    }
++
++    kvfree(ctx->entries);
++    kfree(ctx);
++    return ret;
++}
++
 +void __init ksu_init_symbol_resolver()
 +{
 +#if !ALWAYS_HAVE_ON_EACH_SYMBOL
@@ -4386,15 +4630,18 @@ index 0000000000000000000000000000000000000000..f9576695972b0aba65189c5126d25672
 +}
 diff --git a/drivers/kernelsu/infra/symbol_resolver.h b/drivers/kernelsu/infra/symbol_resolver.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..8ce4ef1e2f4364694900793beae537ecc4cb592e
+index 0000000000000000000000000000000000000000..960a81a8f283cb3ab9534df4f01519d0f741fb67
 --- /dev/null
 +++ b/drivers/kernelsu/infra/symbol_resolver.h
-@@ -0,0 +1,8 @@
+@@ -0,0 +1,11 @@
 +#ifndef __KSU_SYMBOL_RESOLVER_H
 +#define __KSU_SYMBOL_RESOLVER_H
 +
++#include <linux/types.h>
++
 +void *ksu_resolve_symbol_for_functable_hook(const char *symbol_name);
 +unsigned long find_kernel_symbol_exact(const char *symbol_name);
++int ksu_lookup_kernel_symbols(const char *const *names, unsigned long *addrs, u32 count);
 +void ksu_init_symbol_resolver();
 +
 +#endif
@@ -4750,10 +4997,10 @@ index 0000000000000000000000000000000000000000..585b72b0b62c3a5dcb5529b6faf8ce88
 +#endif
 diff --git a/drivers/kernelsu/manager/manager_identity.h b/drivers/kernelsu/manager/manager_identity.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..1268f443aa2853ce10b5d403325fab03dd63a239
+index 0000000000000000000000000000000000000000..5e79e0b36118655243d8a4846c3981f3992a60bb
 --- /dev/null
 +++ b/drivers/kernelsu/manager/manager_identity.h
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,70 @@
 +#ifndef __KSU_H_MANAGER_IDENTITY
 +#define __KSU_H_MANAGER_IDENTITY
 +
@@ -4797,32 +5044,29 @@ index 0000000000000000000000000000000000000000..1268f443aa2853ce10b5d403325fab03
 +
 +static inline bool ksu_is_manager_appid_valid()
 +{
-+    return ksu_manager_appid != KSU_INVALID_APPID;
++    return READ_ONCE(ksu_manager_appid) != KSU_INVALID_APPID;
 +}
 +
 +static inline bool is_manager()
 +{
-+    return unlikely(ksu_manager_appid == current_uid().val % KSU_PER_USER_RANGE);
++    return unlikely(READ_ONCE(ksu_manager_appid) == current_uid().val % KSU_PER_USER_RANGE);
 +}
 +
 +static inline bool is_uid_manager(uid_t uid)
 +{
-+    return unlikely(ksu_manager_appid == uid % KSU_PER_USER_RANGE);
++    return unlikely(READ_ONCE(ksu_manager_appid) == uid % KSU_PER_USER_RANGE);
 +}
 +
 +static inline uid_t ksu_get_manager_appid()
 +{
-+    return ksu_manager_appid;
++    return READ_ONCE(ksu_manager_appid);
 +}
 +
-+static inline void ksu_set_manager_appid(uid_t appid)
-+{
-+    ksu_manager_appid = appid;
-+}
++void ksu_set_manager_appid(uid_t appid);
 +
 +static inline void ksu_invalidate_manager_uid()
 +{
-+    ksu_manager_appid = KSU_INVALID_APPID;
++    ksu_set_manager_appid(KSU_INVALID_APPID);
 +}
 +#endif
 +
@@ -4853,10 +5097,10 @@ index 0000000000000000000000000000000000000000..03f3b12787d996218838300598e84bb6
 +#endif // __KSU_H_MANAGER_OBSERVER
 diff --git a/drivers/kernelsu/manager/pkg_observer.c b/drivers/kernelsu/manager/pkg_observer.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..658fc18c520b7ec20bc0a0d012d05be553082488
+index 0000000000000000000000000000000000000000..923abee832304bbb2e1eec43627b55d176ec9952
 --- /dev/null
 +++ b/drivers/kernelsu/manager/pkg_observer.c
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,174 @@
 +// SPDX-License-Identifier: GPL-2.0
 +#include <linux/module.h>
 +#include <linux/fs.h>
@@ -4937,8 +5181,14 @@ index 0000000000000000000000000000000000000000..658fc18c520b7ec20bc0a0d012d05be5
 +    return 0;
 +}
 +
++static void ksu_free_mark(struct fsnotify_mark *mark)
++{
++    kfree(mark);
++}
++
 +static const struct fsnotify_ops ksu_ops = {
 +    .handle_inode_event = ksu_handle_inode_event,
++    .free_mark = ksu_free_mark,
 +};
 +
 +static int add_mark_on_inode(struct inode *inode, u32 mask, struct fsnotify_mark **out)
@@ -5021,16 +5271,16 @@ index 0000000000000000000000000000000000000000..658fc18c520b7ec20bc0a0d012d05be5
 +void __exit ksu_observer_exit(void)
 +{
 +    unwatch_one_dir(&g_watch);
-+    fsnotify_put_group(g);
++    // Wait for mark callbacks before module code is freed.
++    fsnotify_destroy_group(g);
 +    pr_info("observer exit done\n");
 +}
-\ No newline at end of file
 diff --git a/drivers/kernelsu/manager/throne_tracker.c b/drivers/kernelsu/manager/throne_tracker.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..a827212c3dbcb9e8dea488e03b50b57570f49fc6
+index 0000000000000000000000000000000000000000..5f6d14cd19681fee8a2806579c0974ce02355a11
 --- /dev/null
 +++ b/drivers/kernelsu/manager/throne_tracker.c
-@@ -0,0 +1,371 @@
+@@ -0,0 +1,388 @@
 +#include "ksu.h"
 +#include "linux/cred.h"
 +#include "linux/namei.h"
@@ -5044,6 +5294,7 @@ index 0000000000000000000000000000000000000000..a827212c3dbcb9e8dea488e03b50b575
 +#include <linux/version.h>
 +
 +#include "policy/allowlist.h"
++#include "policy/uid_policy.h"
 +#include "manager/apk_sign.h"
 +#include "klog.h" // IWYU pragma: keep
 +#include "manager/manager_identity.h"
@@ -5052,6 +5303,22 @@ index 0000000000000000000000000000000000000000..a827212c3dbcb9e8dea488e03b50b575
 +static DEFINE_MUTEX(throne_tracker_mutex);
 +
 +uid_t ksu_manager_appid = KSU_INVALID_APPID;
++
++void ksu_set_manager_appid(uid_t appid)
++{
++    bool changed;
++
++    mutex_lock(&ksu_uid_policy_mutex);
++    changed = ksu_manager_appid != appid;
++    if (changed) {
++        WRITE_ONCE(ksu_manager_appid, appid);
++        ksu_uid_policy_changed();
++    }
++    mutex_unlock(&ksu_uid_policy_mutex);
++
++    if (changed)
++        ksu_uid_policy_notify();
++}
 +
 +#define DATA_PATH_LEN 384 // 384 is enough for /data/app/<package>/base.apk
 +
@@ -5436,10 +5703,10 @@ index 0000000000000000000000000000000000000000..3ca346c12f28404a8493786712688c0e
 +#endif
 diff --git a/drivers/kernelsu/policy/allowlist.c b/drivers/kernelsu/policy/allowlist.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..16a487b8fe77c1478ae0ccd6ee3979afabbfa16e
+index 0000000000000000000000000000000000000000..0aa3c5f6a75cbbfe16de1d42ad8ef531d5bdb75e
 --- /dev/null
 +++ b/drivers/kernelsu/policy/allowlist.c
-@@ -0,0 +1,634 @@
+@@ -0,0 +1,699 @@
 +#include <linux/rcupdate.h>
 +#include <linux/limits.h>
 +#include <linux/rculist.h>
@@ -5464,6 +5731,8 @@ index 0000000000000000000000000000000000000000..16a487b8fe77c1478ae0ccd6ee3979af
 +#include "runtime/ksud_boot.h"
 +#include "selinux/selinux.h"
 +#include "policy/allowlist.h"
++#include "policy/uid_policy.h"
++#include "uapi/supercall.h"
 +#include "manager/manager_identity.h"
 +#include "infra/su_mount_ns.h"
 +#include "feature/shell_su_adb_only.h"
@@ -5474,11 +5743,10 @@ index 0000000000000000000000000000000000000000..16a487b8fe77c1478ae0ccd6ee3979af
 +#define KSU_APP_PROFILE_PRESERVE_UID 9999 // NOBODY_UID
 +#define KSU_DEFAULT_SELINUX_DOMAIN "u:r:" KERNEL_SU_DOMAIN ":s0"
 +
-+static DEFINE_MUTEX(allowlist_mutex);
-+
 +// default profiles, these may be used frequently, so we cache it
 +static struct root_profile default_root_profile;
-+static struct non_root_profile default_non_root_profile;
++// This means that we will umount modules by default!
++static struct non_root_profile default_non_root_profile = { .umount_modules = true };
 +
 +static void __init init_default_profiles()
 +{
@@ -5492,9 +5760,6 @@ index 0000000000000000000000000000000000000000..16a487b8fe77c1478ae0ccd6ee3979af
 +           sizeof(default_root_profile.capabilities.effective));
 +    default_root_profile.namespaces = KSU_NS_INHERITED;
 +    strcpy(default_root_profile.selinux_domain, KSU_DEFAULT_SELINUX_DOMAIN);
-+
-+    // This means that we will umount modules by default!
-+    default_non_root_profile.umount_modules = true;
 +
 +    default_root_profile.flags = 0;
 +}
@@ -5514,18 +5779,6 @@ index 0000000000000000000000000000000000000000..16a487b8fe77c1478ae0ccd6ee3979af
 +#define KERNEL_SU_ALLOWLIST "/data/adb/ksu/.allowlist"
 +
 +void ksu_persistent_allow_list(void);
-+
-+void ksu_show_allow_list(void)
-+{
-+    int i;
-+    struct perm_data *p = NULL;
-+    pr_info("ksu_show_allow_list\n");
-+    rcu_read_lock();
-+    hash_for_each_rcu (allow_list, i, p, list) {
-+        pr_info("uid :%d, allow: %d\n", p->profile.curr_uid, p->profile.allow_su);
-+    }
-+    rcu_read_unlock();
-+}
 +
 +struct app_profile *ksu_get_app_profile(uid_t uid)
 +{
@@ -5557,6 +5810,63 @@ index 0000000000000000000000000000000000000000..16a487b8fe77c1478ae0ccd6ee3979af
 +#define SHELL_UID 2000
 +#define SYSTEM_UID 1000
 +    return uid < SHELL_UID && uid != SYSTEM_UID;
++}
++
++static bool uid_policy_allow_su(uid_t uid, const struct app_profile *profile)
++{
++    if (forbid_system_uid(uid))
++        return false;
++
++    if (unlikely(is_uid_manager(uid))) {
++        // manager is always allowed!
++        return true;
++    }
++
++    if (unlikely(allow_shell) && uid == SHELL_UID)
++        return true;
++
++    return profile && profile->allow_su;
++}
++
++static bool uid_policy_should_umount(uid_t uid, const struct app_profile *profile)
++{
++    if (likely(ksu_is_manager_appid_valid()) && unlikely(ksu_get_manager_appid() == uid % PER_USER_RANGE)) {
++        // we should not umount on manager!
++        return false;
++    }
++#ifdef CONFIG_KSU_DISABLE_POLICY
++    return !uid_policy_allow_su(uid, profile);
++#else
++    if (!profile) {
++        // no app profile found, it must be non root app
++        return READ_ONCE(default_non_root_profile.umount_modules);
++    }
++    if (profile->allow_su) {
++        // if found and it is granted to su, we shouldn't umount for it
++        return false;
++    }
++    // found an app profile
++    if (profile->nrp_config.use_default)
++        return READ_ONCE(default_non_root_profile.umount_modules);
++    return profile->nrp_config.profile.umount_modules;
++#endif
++}
++
++static bool default_uid_policy_umount(void)
++{
++#ifdef CONFIG_KSU_DISABLE_POLICY
++    return true;
++#else
++    return READ_ONCE(default_non_root_profile.umount_modules);
++#endif
++}
++
++static bool uid_policy_equal(const struct app_profile *old, const struct app_profile *new)
++{
++    uid_t uid = new->curr_uid;
++
++    return uid_policy_allow_su(uid, old) == uid_policy_allow_su(uid, new) &&
++           uid_policy_should_umount(uid, old) == uid_policy_should_umount(uid, new);
 +}
 +
 +static bool profile_valid(struct app_profile *profile)
@@ -5610,6 +5920,7 @@ index 0000000000000000000000000000000000000000..16a487b8fe77c1478ae0ccd6ee3979af
 +{
 +    struct perm_data *p, *np;
 +    int result = 0;
++    bool changed = false;
 +
 +    if (!profile_valid(profile)) {
 +        pr_err("Failed to set app profile: invalid profile!\n");
@@ -5632,7 +5943,7 @@ index 0000000000000000000000000000000000000000..16a487b8fe77c1478ae0ccd6ee3979af
 +        return -EINVAL;
 +    }
 +
-+    mutex_lock(&allowlist_mutex);
++    mutex_lock(&ksu_uid_policy_mutex);
 +
 +    hash_for_each_possible (allow_list, p, list, profile->curr_uid) {
 +        if (profile->curr_uid == p->profile.curr_uid) {
@@ -5648,6 +5959,7 @@ index 0000000000000000000000000000000000000000..16a487b8fe77c1478ae0ccd6ee3979af
 +            }
 +            kref_init(&np->ref);
 +            memcpy(&np->profile, profile, sizeof(*profile));
++            changed = profile->curr_uid != KSU_APP_PROFILE_PRESERVE_UID && !uid_policy_equal(&p->profile, profile);
 +            hlist_replace_rcu(&p->list, &np->list);
 +            put_perm_data(p);
 +            goto out;
@@ -5680,17 +5992,25 @@ index 0000000000000000000000000000000000000000..16a487b8fe77c1478ae0ccd6ee3979af
 +
 +    hash_add_rcu(allow_list, &np->list, np->profile.curr_uid);
 +    ++allow_list_count;
++    changed = profile->curr_uid != KSU_APP_PROFILE_PRESERVE_UID;
 +
 +out:
 +    result = 0;
 +
 +    if (unlikely(profile->curr_uid == KSU_APP_PROFILE_PRESERVE_UID)) {
 +        // set default non root profile
-+        default_non_root_profile.umount_modules = profile->nrp_config.profile.umount_modules;
++        bool old_umount = default_uid_policy_umount();
++
++        WRITE_ONCE(default_non_root_profile.umount_modules, profile->nrp_config.profile.umount_modules);
++        changed = old_umount != default_uid_policy_umount();
 +    }
 +
 +out_unlock:
-+    mutex_unlock(&allowlist_mutex);
++    if (changed)
++        ksu_uid_policy_changed();
++    mutex_unlock(&ksu_uid_policy_mutex);
++    if (changed)
++        ksu_uid_policy_notify();
 +    return result;
 +}
 +
@@ -5703,12 +6023,7 @@ index 0000000000000000000000000000000000000000..16a487b8fe77c1478ae0ccd6ee3979af
 +        return false;
 +    }
 +
-+    if (unlikely(is_uid_manager(uid))) {
-+        // manager is always allowed!
-+        return true;
-+    }
-+
-+    if (unlikely(allow_shell) && uid == SHELL_UID) {
++    if (uid_policy_allow_su(uid, NULL)) {
 +        return true;
 +    }
 +
@@ -5743,34 +6058,55 @@ index 0000000000000000000000000000000000000000..16a487b8fe77c1478ae0ccd6ee3979af
 +
 +bool ksu_uid_should_umount(uid_t uid)
 +{
-+    struct app_profile *profile;
-+    bool res;
-+
++    if (likely(ksu_is_manager_appid_valid()) && unlikely(ksu_get_manager_appid() == uid % PER_USER_RANGE)) {
++        // we should not umount on manager!
++        return false;
++    }
 +#ifdef CONFIG_KSU_DISABLE_POLICY
 +    return !__ksu_is_allow_uid(uid);
 +#else
++    struct app_profile *profile;
++    bool res;
++
 +    rcu_read_lock();
 +    profile = ksu_get_app_profile(uid);
-+    if (!profile) {
-+        // no app profile found, it must be non root app
-+        res = default_non_root_profile.umount_modules;
-+    } else if (profile->allow_su) {
-+        // if found and it is granted to su, we shouldn't umount for it
-+        res = false;
-+    } else {
-+        // found an app profile
-+        if (profile->nrp_config.use_default) {
-+            res = default_non_root_profile.umount_modules;
-+        } else {
-+            res = profile->nrp_config.profile.umount_modules;
-+        }
-+    }
++    res = uid_policy_should_umount(uid, profile);
 +    rcu_read_unlock();
 +
 +    if (profile)
 +        ksu_put_app_profile(profile);
 +    return res;
 +#endif
++}
++
++int ksu_get_uid_policy_snapshot(struct ksu_get_uid_policy_snapshot_cmd *cmd, struct ksu_uid_policy *entries)
++{
++    struct perm_data *p;
++    u32 count = 0;
++    int bucket;
++
++    mutex_lock(&ksu_uid_policy_mutex);
++    hash_for_each (allow_list, bucket, p, list) {
++        uid_t uid = p->profile.curr_uid;
++
++        if (uid == KSU_APP_PROFILE_PRESERVE_UID)
++            continue;
++        if (count < cmd->capacity) {
++            entries[count] = (struct ksu_uid_policy){
++                .uid = uid,
++                .allow_su = uid_policy_allow_su(uid, &p->profile),
++                .umount_modules = uid_policy_should_umount(uid, &p->profile),
++            };
++        }
++        count++;
++    }
++    cmd->generation = ksu_uid_policy_generation();
++    cmd->count = count;
++    cmd->manager_appid = ksu_get_manager_appid();
++    cmd->default_umount_modules = default_uid_policy_umount();
++    mutex_unlock(&ksu_uid_policy_mutex);
++
++    return count > cmd->capacity ? -ENOSPC : 0;
 +}
 +
 +void ksu_put_app_profile(struct app_profile *profile)
@@ -5836,7 +6172,6 @@ index 0000000000000000000000000000000000000000..16a487b8fe77c1478ae0ccd6ee3979af
 +    int iter;
 +    rcu_read_lock();
 +    hash_for_each_rcu (allow_list, iter, p, list) {
-+        // pr_info("get_allow_list uid: %d allow: %d\n", p->uid, p->allow);
 +        if (p->profile.allow_su == allow && !is_uid_manager(p->profile.curr_uid)) {
 +            if (j < length) {
 +                array[j++] = p->profile.curr_uid;
@@ -5882,14 +6217,11 @@ index 0000000000000000000000000000000000000000..16a487b8fe77c1478ae0ccd6ee3979af
 +        goto close_file;
 +    }
 +
-+    mutex_lock(&allowlist_mutex);
++    mutex_lock(&ksu_uid_policy_mutex);
 +    hash_for_each (allow_list, i, p, list) {
-+        pr_info("save allow list, name: %s uid :%d, allow: %d\n", p->profile.key, p->profile.curr_uid,
-+                p->profile.allow_su);
-+
 +        kernel_write(fp, &p->profile, sizeof(p->profile), &off);
 +    }
-+    mutex_unlock(&allowlist_mutex);
++    mutex_unlock(&ksu_uid_policy_mutex);
 +
 +close_file:
 +    filp_close(fp, 0);
@@ -6010,14 +6342,12 @@ index 0000000000000000000000000000000000000000..16a487b8fe77c1478ae0ccd6ee3979af
 +        pr_info("load_allow_uid, name: %s, uid: %d, allow: %d\n", profile.key, profile.curr_uid, profile.allow_su);
 +        ksu_set_app_profile(&profile);
 +    }
-+    ksu_show_allow_list();
 +    filp_close(fp, 0);
 +    if (version < KSU_APP_PROFILE_VER)
 +        ksu_persistent_allow_list();
 +    return;
 +
 +exit:
-+    ksu_show_allow_list();
 +    filp_close(fp, 0);
 +}
 +
@@ -6033,7 +6363,7 @@ index 0000000000000000000000000000000000000000..16a487b8fe77c1478ae0ccd6ee3979af
 +    }
 +
 +    bool modified = false;
-+    mutex_lock(&allowlist_mutex);
++    mutex_lock(&ksu_uid_policy_mutex);
 +    hash_for_each_safe (allow_list, i, tmp, np, list) {
 +        uid_t uid = np->profile.curr_uid;
 +        char *package = np->profile.key;
@@ -6041,15 +6371,17 @@ index 0000000000000000000000000000000000000000..16a487b8fe77c1478ae0ccd6ee3979af
 +        bool is_preserved_uid = uid == KSU_APP_PROFILE_PRESERVE_UID || uid == WEBVIEW_ZYGOTE_UID;
 +        if (!is_preserved_uid && !is_uid_valid(uid, package, data)) {
 +            modified = true;
-+            pr_info("prune uid: %d, package: %s\n", uid, package);
 +            hlist_del_rcu(&np->list);
 +            put_perm_data(np);
 +            --allow_list_count;
 +        }
 +    }
-+    mutex_unlock(&allowlist_mutex);
++    if (modified)
++        ksu_uid_policy_changed();
++    mutex_unlock(&ksu_uid_policy_mutex);
 +
 +    if (modified) {
++        ksu_uid_policy_notify();
 +        smp_mb();
 +        ksu_persistent_allow_list();
 +    }
@@ -6067,25 +6399,28 @@ index 0000000000000000000000000000000000000000..16a487b8fe77c1478ae0ccd6ee3979af
 +    int i;
 +
 +    // free allowlist
-+    mutex_lock(&allowlist_mutex);
++    mutex_lock(&ksu_uid_policy_mutex);
 +    hash_for_each_safe (allow_list, i, tmp, np, list) {
 +        hlist_del(&np->list);
 +        put_perm_data(np);
 +    }
-+    mutex_unlock(&allowlist_mutex);
++    mutex_unlock(&ksu_uid_policy_mutex);
 +}
 diff --git a/drivers/kernelsu/policy/allowlist.h b/drivers/kernelsu/policy/allowlist.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..17de5174c35930a47095af50a4d7c68e2722540c
+index 0000000000000000000000000000000000000000..41a0e0c7518fa3ff7d6d80eee8ca3edb5e35d242
 --- /dev/null
 +++ b/drivers/kernelsu/policy/allowlist.h
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,66 @@
 +#ifndef __KSU_H_ALLOWLIST
 +#define __KSU_H_ALLOWLIST
 +
 +#include <linux/types.h>
 +#include <linux/uidgid.h>
 +#include "uapi/app_profile.h"
++
++struct ksu_get_uid_policy_snapshot_cmd;
++struct ksu_uid_policy;
 +
 +#define PER_USER_RANGE 100000
 +#define WEBVIEW_ZYGOTE_UID 1053
@@ -6099,8 +6434,6 @@ index 0000000000000000000000000000000000000000..17de5174c35930a47095af50a4d7c68e
 +void ksu_allowlist_exit(void);
 +
 +void ksu_load_allow_list(void);
-+
-+void ksu_show_allow_list(void);
 +
 +// Check if the uid is in allow list
 +bool __ksu_is_allow_uid(uid_t uid);
@@ -6128,6 +6461,7 @@ index 0000000000000000000000000000000000000000..17de5174c35930a47095af50a4d7c68e
 +int ksu_set_app_profile(struct app_profile *);
 +
 +bool ksu_uid_should_umount(uid_t uid);
++int ksu_get_uid_policy_snapshot(struct ksu_get_uid_policy_snapshot_cmd *cmd, struct ksu_uid_policy *entries);
 +struct root_profile *ksu_get_root_profile(uid_t uid);
 +// only used to put the root_profile returned by ksu_get_root_profile
 +void ksu_put_root_profile(struct root_profile *);
@@ -6735,6 +7069,199 @@ index 0000000000000000000000000000000000000000..50d1891ce050190d922329209b851fbf
 +void ksu_feature_exit(void);
 +
 +#endif // __KSU_H_FEATURE
+diff --git a/drivers/kernelsu/policy/uid_policy.c b/drivers/kernelsu/policy/uid_policy.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..bbbc9605fc80588b017285f533ad1443499676c3
+--- /dev/null
++++ b/drivers/kernelsu/policy/uid_policy.c
+@@ -0,0 +1,162 @@
++#include <linux/anon_inodes.h>
++#include <linux/atomic.h>
++#include <linux/err.h>
++#include <linux/file.h>
++#include <linux/fs.h>
++#include <linux/limits.h>
++#include <linux/mm.h>
++#include <linux/poll.h>
++#include <linux/slab.h>
++#include <linux/uaccess.h>
++
++#include "policy/allowlist.h"
++#include "policy/uid_policy.h"
++#include "uapi/supercall.h"
++
++DEFINE_MUTEX(ksu_uid_policy_mutex);
++static atomic64_t policy_generation = ATOMIC64_INIT(1);
++static DECLARE_WAIT_QUEUE_HEAD(policy_wait);
++
++struct uid_policy_reader {
++    struct mutex read_mutex;
++    atomic64_t generation;
++};
++
++u64 ksu_uid_policy_generation(void)
++{
++    return atomic64_read(&policy_generation);
++}
++
++void ksu_uid_policy_changed(void)
++{
++    lockdep_assert_held(&ksu_uid_policy_mutex);
++    atomic64_inc(&policy_generation);
++}
++
++void ksu_uid_policy_notify(void)
++{
++    wake_up_interruptible_poll(&policy_wait, EPOLLIN | EPOLLRDNORM);
++}
++
++int ksu_uid_policy_get_snapshot(void __user *arg)
++{
++    struct ksu_get_uid_policy_snapshot_cmd cmd;
++    struct ksu_uid_policy *entries = NULL;
++    u32 capacity;
++    int ret;
++
++    if (copy_from_user(&cmd, arg, sizeof(cmd)))
++        return -EFAULT;
++    if (cmd.reserved[0] || cmd.reserved[1] || cmd.reserved[2])
++        return -EINVAL;
++
++    /* The profile table has at most U16_MAX entries. Bound user allocations. */
++    capacity = min_t(u32, cmd.capacity, U16_MAX);
++    if (capacity) {
++        entries = kvmalloc_array(capacity, sizeof(*entries), GFP_KERNEL);
++        if (!entries)
++            return -ENOMEM;
++    }
++
++    ret = ksu_get_uid_policy_snapshot(&cmd, entries);
++    if (!ret && cmd.count && copy_to_user(u64_to_user_ptr(cmd.entries), entries, cmd.count * sizeof(*entries)))
++        ret = -EFAULT;
++    if ((!ret || ret == -ENOSPC) && copy_to_user(arg, &cmd, sizeof(cmd)))
++        ret = -EFAULT;
++
++    kvfree(entries);
++    return ret;
++}
++
++static bool uid_policy_reader_ready(struct uid_policy_reader *reader)
++{
++    return ksu_uid_policy_generation() != atomic64_read(&reader->generation);
++}
++
++static ssize_t uid_policy_read(struct file *file, char __user *buf, size_t count, loff_t *ppos)
++{
++    struct uid_policy_reader *reader = file->private_data;
++    struct ksu_uid_policy_event event;
++    int ret;
++
++    if (!count)
++        return 0;
++    if (count < sizeof(event))
++        return -EINVAL;
++
++    if (file->f_flags & O_NONBLOCK) {
++        if (!mutex_trylock(&reader->read_mutex))
++            return -EAGAIN;
++    } else {
++        ret = mutex_lock_interruptible(&reader->read_mutex);
++        if (ret)
++            return ret;
++    }
++
++    while (!uid_policy_reader_ready(reader)) {
++        if (file->f_flags & O_NONBLOCK) {
++            ret = -EAGAIN;
++            goto out;
++        }
++        ret = wait_event_interruptible(policy_wait, uid_policy_reader_ready(reader));
++        if (ret)
++            goto out;
++    }
++
++    event.generation = ksu_uid_policy_generation();
++    if (copy_to_user(buf, &event, sizeof(event))) {
++        ret = -EFAULT;
++        goto out;
++    }
++
++    /* A change during copy_to_user must remain visible to the next read. */
++    atomic64_set(&reader->generation, event.generation);
++    ret = sizeof(event);
++out:
++    mutex_unlock(&reader->read_mutex);
++    return ret;
++}
++
++static __poll_t uid_policy_poll(struct file *file, poll_table *wait)
++{
++    struct uid_policy_reader *reader = file->private_data;
++
++    poll_wait(file, &policy_wait, wait);
++    return uid_policy_reader_ready(reader) ? EPOLLIN | EPOLLRDNORM : 0;
++}
++
++static int uid_policy_release(struct inode *inode, struct file *file)
++{
++    kfree(file->private_data);
++    return 0;
++}
++
++static const struct file_operations uid_policy_fops = {
++    .owner = THIS_MODULE,
++    .read = uid_policy_read,
++    .poll = uid_policy_poll,
++    .release = uid_policy_release,
++};
++
++int ksu_uid_policy_get_event_fd(void __user *arg)
++{
++    struct ksu_get_uid_policy_event_fd_cmd cmd;
++    struct uid_policy_reader *reader;
++    int fd;
++
++    if (copy_from_user(&cmd, arg, sizeof(cmd)))
++        return -EFAULT;
++    if (cmd.flags || cmd.reserved || cmd.generation > ksu_uid_policy_generation())
++        return -EINVAL;
++
++    reader = kzalloc(sizeof(*reader), GFP_KERNEL);
++    if (!reader)
++        return -ENOMEM;
++    mutex_init(&reader->read_mutex);
++    atomic64_set(&reader->generation, cmd.generation);
++
++    fd = anon_inode_getfd("[ksu_uid_policy]", &uid_policy_fops, reader, O_RDONLY | O_CLOEXEC);
++    if (fd < 0)
++        kfree(reader);
++    return fd;
++}
+diff --git a/drivers/kernelsu/policy/uid_policy.h b/drivers/kernelsu/policy/uid_policy.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..8824a49202c9c992dd590f7fb1306396ed1343b8
+--- /dev/null
++++ b/drivers/kernelsu/policy/uid_policy.h
+@@ -0,0 +1,19 @@
++#ifndef __KSU_H_UID_POLICY
++#define __KSU_H_UID_POLICY
++
++#include <linux/mutex.h>
++#include <linux/types.h>
++#include <linux/uaccess.h>
++
++/* Serializes profile and manager changes with snapshots. */
++extern struct mutex ksu_uid_policy_mutex;
++
++u64 ksu_uid_policy_generation(void);
++/* Caller holds ksu_uid_policy_mutex. Wake readers after releasing it. */
++void ksu_uid_policy_changed(void);
++void ksu_uid_policy_notify(void);
++
++int ksu_uid_policy_get_snapshot(void __user *arg);
++int ksu_uid_policy_get_event_fd(void __user *arg);
++
++#endif
 diff --git a/drivers/kernelsu/runtime/boot_event.c b/drivers/kernelsu/runtime/boot_event.c
 new file mode 100644
 index 0000000000000000000000000000000000000000..d469c21315c36948a4e715615615e6fb3c65baaa
@@ -6877,10 +7404,10 @@ index 0000000000000000000000000000000000000000..8c7d2a2e30777c204223514da943e102
 +#endif
 diff --git a/drivers/kernelsu/runtime/ksud_boot.h b/drivers/kernelsu/runtime/ksud_boot.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..c12c520aedfb821912dd4aeb897c18e852de58f2
+index 0000000000000000000000000000000000000000..30339e2670a7f5de571367299b7412a14d362a14
 --- /dev/null
 +++ b/drivers/kernelsu/runtime/ksud_boot.h
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,18 @@
 +#ifndef __KSU_H_KSUD_BOOT
 +#define __KSU_H_KSUD_BOOT
 +
@@ -6891,6 +7418,7 @@ index 0000000000000000000000000000000000000000..c12c520aedfb821912dd4aeb897c18e8
 +void on_boot_completed(void);
 +
 +bool ksu_is_safe_mode(void);
++bool ksu_is_fastbootd_requested(void);
 +
 +int nuke_ext4_sysfs(const char *mnt);
 +
@@ -6900,10 +7428,10 @@ index 0000000000000000000000000000000000000000..c12c520aedfb821912dd4aeb897c18e8
 +#endif // __KSU_H_KSUD_BOOT
 diff --git a/drivers/kernelsu/runtime/ksud_integration.c b/drivers/kernelsu/runtime/ksud_integration.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..fb4d7d1961fee34566bd0f6807106d0b7829e800
+index 0000000000000000000000000000000000000000..b5617871d2fc759cbd8c826f2ec60be18435ee32
 --- /dev/null
 +++ b/drivers/kernelsu/runtime/ksud_integration.c
-@@ -0,0 +1,542 @@
+@@ -0,0 +1,563 @@
 +#include "feature/selinux_hide.h"
 +#include <linux/rcupdate.h>
 +#include <linux/slab.h>
@@ -7074,7 +7602,8 @@ index 0000000000000000000000000000000000000000..fb4d7d1961fee34566bd0f6807106d0b
 +static ssize_t ksu_rc_pos = 0;
 +const size_t ksu_rc_len = sizeof(KERNEL_SU_RC) - 1;
 +
-+// Prefer /metadata/watchdog/ when present, else /metadata.
++// Prefer /metadata/vold, else /metadata/watchdog, else /metadata.
++#define MODULE_RC_PATH_VOLD "/metadata/vold/ksu/modules.rc"
 +#define MODULE_RC_PATH_WATCHDOG "/metadata/watchdog/ksu/modules.rc"
 +#define MODULE_RC_PATH_DEFAULT "/metadata/ksu/modules.rc"
 +static char *module_rc_buf;
@@ -7083,7 +7612,12 @@ index 0000000000000000000000000000000000000000..fb4d7d1961fee34566bd0f6807106d0b
 +
 +static struct file *open_module_rc(const char **chosen_path)
 +{
-+    struct file *f = filp_open(MODULE_RC_PATH_WATCHDOG, O_RDONLY, 0);
++    struct file *f = filp_open(MODULE_RC_PATH_VOLD, O_RDONLY, 0);
++    if (!IS_ERR(f)) {
++        *chosen_path = MODULE_RC_PATH_VOLD;
++        return f;
++    }
++    f = filp_open(MODULE_RC_PATH_WATCHDOG, O_RDONLY, 0);
 +    if (!IS_ERR(f)) {
 +        *chosen_path = MODULE_RC_PATH_WATCHDOG;
 +        return f;
@@ -7290,11 +7824,7 @@ index 0000000000000000000000000000000000000000..fb4d7d1961fee34566bd0f6807106d0b
 +        return false;
 +    }
 +
-+    const char *short_name = fp->f_path.dentry->d_name.name;
-+    if (strcmp(short_name, "init.rc")) {
-+        // we are only interest `init.rc` file name file
-+        return false;
-+    }
++    // Bind mounts retain the source dentry name, so match the mounted path.
 +    char path[256];
 +    char *dpath = d_path(&fp->f_path, path, sizeof(path));
 +
@@ -7362,8 +7892,14 @@ index 0000000000000000000000000000000000000000..fb4d7d1961fee34566bd0f6807106d0b
 +}
 +
 +static unsigned int volumedown_pressed_count = 0;
++static unsigned int volumeup_pressed_count = 0;
 +
 +static bool is_volumedown_enough(unsigned int count)
++{
++    return count >= 3;
++}
++
++static bool is_volumeup_enough(unsigned int count)
 +{
 +    return count >= 3;
 +}
@@ -7384,7 +7920,20 @@ index 0000000000000000000000000000000000000000..fb4d7d1961fee34566bd0f6807106d0b
 +        }
 +    }
 +
++    if (*type == EV_KEY && *code == KEY_VOLUMEUP) {
++        int val = *value;
++        if (val) {
++            if (!is_volumeup_enough(volumeup_pressed_count))
++                volumeup_pressed_count += 1;
++        }
++    }
++
 +    return 0;
++}
++
++bool ksu_is_fastbootd_requested(void)
++{
++    return !ksu_boot_completed && is_volumeup_enough(volumeup_pressed_count);
 +}
 +
 +bool ksu_is_safe_mode()
@@ -7446,12 +7995,111 @@ index 0000000000000000000000000000000000000000..fb4d7d1961fee34566bd0f6807106d0b
 +        free_module_rc();
 +    }
 +}
+diff --git a/drivers/kernelsu/selinux/inode.c b/drivers/kernelsu/selinux/inode.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..1aa11cc1dcbe2c0ad349e821f32fe0feb698da5b
+--- /dev/null
++++ b/drivers/kernelsu/selinux/inode.c
+@@ -0,0 +1,93 @@
++#include <linux/errno.h>
++#include <linux/err.h>
++#include <linux/fs.h>
++#include <linux/uaccess.h>
++
++#include "objsec.h"
++#include "selinux/selinux.h"
++#include "infra/btf_parser.h"
++#include "klog.h"
++
++#if defined(MODULE) && defined(CONFIG_DEBUG_INFO_BTF)
++#include <uapi/linux/btf.h>
++
++static u32 inode_blob_offset __ro_after_init;
++
++int __init ksu_selinux_inode_init(void)
++{
++    struct ksu_btf_field blob_field;
++    s32 blob_offset;
++    int ret;
++
++    ret = ksu_btf_field("lsm_blob_sizes", "lbs_inode", BTF_KIND_INT, sizeof(int), &blob_field);
++    if (ret)
++        goto fail;
++    ret = copy_from_kernel_nofault(&blob_offset, (const char *)&selinux_blob_sizes + blob_field.offset,
++                                   sizeof(blob_offset));
++    if (ret) {
++        pr_err("selinux_blob_sizes.lbs_inode unreadable (%d)\n", ret);
++        goto fail;
++    }
++    if (blob_offset < 0 || blob_offset % __alignof__(struct inode_security_struct)) {
++        ret = -EINVAL;
++        goto fail;
++    }
++    inode_blob_offset = blob_offset;
++    pr_info("offset from vmlinux.btf, lbs_inode@%u, blob=%u\n", blob_field.offset, inode_blob_offset);
++    return 0;
++fail:
++    pr_err("vmlinux BTF (%d) unreadable!\n", ret);
++    return ret;
++}
++
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 13, 0)
++static u32 superblock_blob_offset;
++
++int ksu_selinux_superblock_init(void)
++{
++    struct ksu_btf_field field;
++    s32 offset;
++    int ret;
++
++    ret = ksu_btf_field("lsm_blob_sizes", "lbs_superblock", BTF_KIND_INT, sizeof(int), &field);
++    if (ret)
++        return ret;
++    ret = copy_from_kernel_nofault(&offset, (const char *)&selinux_blob_sizes + field.offset, sizeof(offset));
++    if (ret)
++        return ret;
++    if (offset < 0 || offset % __alignof__(struct superblock_security_struct))
++        return -EINVAL;
++    superblock_blob_offset = offset;
++    return 0;
++}
++#endif
++#endif
++
++struct inode_security_struct *ksu_selinux_inode(const struct inode *inode)
++{
++#if defined(MODULE) && defined(CONFIG_DEBUG_INFO_BTF)
++    struct inode_security_struct *security;
++
++    if (!inode->i_security)
++        return NULL;
++    security = (void *)((char *)inode->i_security + inode_blob_offset);
++    if (READ_ONCE(security->inode) != inode) {
++        pr_err("Can not resolve inode_security_struct offset, current offset got: %d\n", inode_blob_offset);
++        return ERR_PTR(-EINVAL);
++    }
++    return security;
++#else
++    return selinux_inode(inode);
++#endif
++}
++
++struct superblock_security_struct *ksu_selinux_superblock(const struct super_block *sb)
++{
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 13, 0)
++    return sb->s_security;
++#elif defined(MODULE) && defined(CONFIG_DEBUG_INFO_BTF)
++    return (void *)((char *)sb->s_security + superblock_blob_offset);
++#else
++    return selinux_superblock(sb);
++#endif
++}
 diff --git a/drivers/kernelsu/selinux/rules.c b/drivers/kernelsu/selinux/rules.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..2595940b96cd50f62991393b67f800f724815691
+index 0000000000000000000000000000000000000000..df1be94ae7a8720909f3ce2decfd6b5c8a9abb41
 --- /dev/null
 +++ b/drivers/kernelsu/selinux/rules.c
-@@ -0,0 +1,536 @@
+@@ -0,0 +1,547 @@
 +#include "linux/rcupdate.h"
 +#include "security.h"
 +#include <linux/uaccess.h>
@@ -7481,17 +8129,17 @@ index 0000000000000000000000000000000000000000..2595940b96cd50f62991393b67f800f7
 +extern int avc_ss_reset(struct selinux_avc *avc, u32 seqno);
 +#endif
 +// reset avc cache table, otherwise the new rules will not take effect if already denied
-+static void reset_avc_cache()
++static void reset_avc_cache(u32 seqno)
 +{
 +#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0))
-+    avc_ss_reset(0);
-+    selnl_notify_policyload(0);
-+    selinux_status_update_policyload(0);
++    avc_ss_reset(seqno);
++    selnl_notify_policyload(seqno);
++    selinux_status_update_policyload(seqno);
 +#else
 +    struct selinux_avc *avc = selinux_state.avc;
-+    avc_ss_reset(avc, 0);
-+    selnl_notify_policyload(0);
-+    selinux_status_update_policyload(&selinux_state, 0);
++    avc_ss_reset(avc, seqno);
++    selnl_notify_policyload(seqno);
++    selinux_status_update_policyload(&selinux_state, seqno);
 +#endif
 +    selinux_xfrm_notify_policyload();
 +}
@@ -7537,6 +8185,10 @@ index 0000000000000000000000000000000000000000..2595940b96cd50f62991393b67f800f7
 +    }
 +
 +    db = &pol->policydb;
++
++    pol->latest_granting = old_pol->latest_granting + 1;
++    if (!ksu_set_original_types(db, &old_pol->policydb, pol->latest_granting))
++        pr_warn("failed to save original type metadata, use backup lookups\n");
 +
 +    ksu_type(db, KERNEL_SU_DOMAIN, "domain");
 +    ksu_permissive(db, KERNEL_SU_DOMAIN);
@@ -7606,6 +8258,9 @@ index 0000000000000000000000000000000000000000..2595940b96cd50f62991393b67f800f7
 +    // Allow all binder transactions
 +    ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "binder", ALL);
 +
++    // Let logd get root process attr
++    ksu_allow(db, "logd", KERNEL_SU_DOMAIN, "process", "getattr");
++
 +    // Allow system server kill su process
 +    ksu_allow(db, "system_server", KERNEL_SU_DOMAIN, "process", "getpgid");
 +    ksu_allow(db, "system_server", KERNEL_SU_DOMAIN, "process", "sigkill");
@@ -7614,7 +8269,7 @@ index 0000000000000000000000000000000000000000..2595940b96cd50f62991393b67f800f7
 +    synchronize_rcu();
 +    ksu_destroy_sepolicy(old_pol);
 +
-+    reset_avc_cache();
++    reset_avc_cache(pol->latest_granting);
 +
 +    susfs_set_batch_sid();
 +out_unlock:
@@ -7971,11 +8626,15 @@ index 0000000000000000000000000000000000000000..2595940b96cd50f62991393b67f800f7
 +        cmd_index++;
 +    }
 +
++    pol->latest_granting = old_pol->latest_granting + 1;
++    if (!ksu_advance_original_types(db, &old_pol->policydb, old_pol->latest_granting, pol->latest_granting))
++        pr_warn("failed to carry original type metadata, use backup lookups\n");
++
 +    rcu_assign_pointer(selinux_state.policy, pol);
 +    synchronize_rcu();
 +    ksu_destroy_sepolicy(old_pol);
 +
-+    reset_avc_cache();
++    reset_avc_cache(pol->latest_granting);
 +    ret = success_cmd_count;
 +    goto out_unlock;
 +
@@ -8322,10 +8981,10 @@ index 0000000000000000000000000000000000000000..ee24532b6a370bab3066731778633816
 +
 diff --git a/drivers/kernelsu/selinux/selinux.h b/drivers/kernelsu/selinux/selinux.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..ab2cd1552b8d5c41b207d11f9036c8ee60ce2779
+index 0000000000000000000000000000000000000000..1815c7400247ebf910a1aed041817e338cefd3d8
 --- /dev/null
 +++ b/drivers/kernelsu/selinux/selinux.h
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,79 @@
 +#ifndef __KSU_H_SELINUX
 +#define __KSU_H_SELINUX
 +
@@ -8368,6 +9027,32 @@ index 0000000000000000000000000000000000000000..ab2cd1552b8d5c41b207d11f9036c8ee
 +
 +void escape_to_root_for_adb_root();
 +
++struct inode;
++struct inode_security_struct;
++struct inode_security_struct *ksu_selinux_inode(const struct inode *inode);
++
++struct super_block;
++struct superblock_security_struct;
++struct superblock_security_struct *ksu_selinux_superblock(const struct super_block *sb);
++
++#if defined(MODULE) && defined(CONFIG_DEBUG_INFO_BTF)
++int __init ksu_selinux_inode_init(void);
++#else
++static inline int ksu_selinux_inode_init(void)
++{
++    return 0;
++}
++#endif
++
++#if defined(MODULE) && defined(CONFIG_DEBUG_INFO_BTF) && LINUX_VERSION_CODE >= KERNEL_VERSION(5, 13, 0)
++int ksu_selinux_superblock_init(void);
++#else
++static inline int ksu_selinux_superblock_init(void)
++{
++    return 0;
++}
++#endif
++
 +extern u32 ksu_file_sid;
 +
 +bool susfs_is_sid_equal(const struct cred *cred, u32 sid2);
@@ -8381,10 +9066,10 @@ index 0000000000000000000000000000000000000000..ab2cd1552b8d5c41b207d11f9036c8ee
 +#endif
 diff --git a/drivers/kernelsu/selinux/sepolicy.c b/drivers/kernelsu/selinux/sepolicy.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..dcba577dc1f8f49ff364341c2e38d1f9be1e8859
+index 0000000000000000000000000000000000000000..d3ae94c9aa803f10a0a68a721d7d07fa35b25eaa
 --- /dev/null
 +++ b/drivers/kernelsu/selinux/sepolicy.c
-@@ -0,0 +1,994 @@
+@@ -0,0 +1,1046 @@
 +#include "ss/avtab.h"
 +#include "ss/constraint.h"
 +#include "ss/ebitmap.h"
@@ -8444,6 +9129,10 @@ index 0000000000000000000000000000000000000000..dcba577dc1f8f49ff364341c2e38d1f9
 +static void add_typeattribute_raw(struct policydb *db, struct type_datum *type, struct type_datum *attr);
 +
 +static bool add_typeattribute(struct policydb *db, const char *type, const char *attr);
++
++static const struct policydb *ksu_original_types_policy;
++static u32 ksu_original_types_limit;
++static u32 ksu_original_types_generation;
 +
 +//////////////////////////////////////////////////////
 +// Implementation
@@ -9229,6 +9918,54 @@ index 0000000000000000000000000000000000000000..dcba577dc1f8f49ff364341c2e38d1f9
 +    return symtab_search(&db->p_types, type) != NULL;
 +}
 +
++bool ksu_set_original_types(struct policydb *db, struct policydb *orig_db, u32 policy_generation)
++{
++    if (!db || !orig_db || !policy_generation || orig_db->p_types.nprim > db->p_types.nprim) {
++        WRITE_ONCE(ksu_original_types_generation, 0);
++        WRITE_ONCE(ksu_original_types_policy, NULL);
++        WRITE_ONCE(ksu_original_types_limit, 0);
++        return false;
++    }
++
++    WRITE_ONCE(ksu_original_types_limit, orig_db->p_types.nprim);
++    WRITE_ONCE(ksu_original_types_generation, policy_generation);
++    WRITE_ONCE(ksu_original_types_policy, db);
++    return true;
++}
++
++bool ksu_advance_original_types(struct policydb *db, struct policydb *old_db, u32 old_policy_generation,
++                                u32 policy_generation)
++{
++    u32 original_types_limit = READ_ONCE(ksu_original_types_limit);
++    u32 original_types_generation = READ_ONCE(ksu_original_types_generation);
++
++    if (!db || !old_db || !old_policy_generation || !policy_generation || !original_types_limit ||
++        !original_types_generation || old_policy_generation != original_types_generation ||
++        READ_ONCE(ksu_original_types_policy) != old_db || db->p_types.nprim < original_types_limit) {
++        WRITE_ONCE(ksu_original_types_generation, 0);
++        WRITE_ONCE(ksu_original_types_policy, NULL);
++        WRITE_ONCE(ksu_original_types_limit, 0);
++        return false;
++    }
++
++    WRITE_ONCE(ksu_original_types_generation, policy_generation);
++    WRITE_ONCE(ksu_original_types_policy, db);
++    return true;
++}
++
++int ksu_type_is_original(struct policydb *db, u32 policy_generation, u32 type_value)
++{
++    const struct policydb *original_types_policy = READ_ONCE(ksu_original_types_policy);
++    u32 original_types_limit = READ_ONCE(ksu_original_types_limit);
++    u32 original_types_generation = READ_ONCE(ksu_original_types_generation);
++
++    if (!db || !policy_generation || original_types_policy != db || original_types_generation != policy_generation ||
++        !original_types_limit || type_value > db->p_types.nprim)
++        return -1;
++
++    return type_value && type_value <= original_types_limit ? 1 : 0;
++}
++
 +// Access vector rules
 +bool ksu_allow(struct policydb *db, const char *src, const char *tgt, const char *cls, const char *perm)
 +{
@@ -9381,10 +10118,10 @@ index 0000000000000000000000000000000000000000..dcba577dc1f8f49ff364341c2e38d1f9
 +}
 diff --git a/drivers/kernelsu/selinux/sepolicy.h b/drivers/kernelsu/selinux/sepolicy.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..ed85b93d12972a9ee01ab3f109ce32309d02cde7
+index 0000000000000000000000000000000000000000..06498aae9271fa9c7ad3fdaf0c9690e37b345d85
 --- /dev/null
 +++ b/drivers/kernelsu/selinux/sepolicy.h
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,46 @@
 +#ifndef __KSU_H_SEPOLICY
 +#define __KSU_H_SEPOLICY
 +
@@ -9403,6 +10140,12 @@ index 0000000000000000000000000000000000000000..ed85b93d12972a9ee01ab3f109ce3230
 +bool ksu_enforce(struct policydb *db, const char *type);
 +bool ksu_typeattribute(struct policydb *db, const char *type, const char *attr);
 +bool ksu_exists(struct policydb *db, const char *type);
++
++// Return 1 when the type value is from the initial policy, 0 when it is not, and -1 when metadata is unavailable
++int ksu_type_is_original(struct policydb *db, u32 policy_generation, u32 type_value);
++bool ksu_set_original_types(struct policydb *db, struct policydb *orig_db, u32 policy_generation);
++bool ksu_advance_original_types(struct policydb *db, struct policydb *old_db, u32 old_policy_generation,
++                                u32 policy_generation);
 +
 +// Access vector rules
 +bool ksu_allow(struct policydb *db, const char *src, const char *tgt, const char *cls, const char *perm);
@@ -9897,12 +10640,16 @@ index 0000000000000000000000000000000000000000..6a117fedc0a952fac561b2bc5cccf4cd
 +#endif
 diff --git a/drivers/kernelsu/supercall/dispatch.c b/drivers/kernelsu/supercall/dispatch.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..62b5234a59a1c245c167928ca4bbec815168fac1
+index 0000000000000000000000000000000000000000..1a294655c8536fdab406c06b9b5f24ba68bd0ac9
 --- /dev/null
 +++ b/drivers/kernelsu/supercall/dispatch.c
-@@ -0,0 +1,973 @@
+@@ -0,0 +1,1100 @@
 +#include <linux/capability.h>
 +#include <linux/cred.h>
++#include <linux/kallsyms.h>
++#include <linux/mm.h>
++#include <linux/ratelimit.h>
++#include <linux/string.h>
 +#include <linux/slab.h>
 +#include <linux/uaccess.h>
 +#include <linux/version.h>
@@ -9922,9 +10669,11 @@ index 0000000000000000000000000000000000000000..62b5234a59a1c245c167928ca4bbec81
 +#include "selinux/selinux.h"
 +#include "infra/file_wrapper.h"
 +#include "policy/app_profile.h"
++#include "policy/uid_policy.h"
 +#include "sulog/event.h"
 +#include "sulog/fd.h"
 +#include "supercall/supercall.h"
++#include "infra/symbol_resolver.h"
 +
 +static int do_grant_root(void __user *arg)
 +{
@@ -10066,6 +10815,24 @@ index 0000000000000000000000000000000000000000..62b5234a59a1c245c167928ca4bbec81
 +
 +    if (copy_to_user(arg, &cmd, sizeof(cmd))) {
 +        pr_err("check_safemode: copy_to_user failed\n");
++        return -EFAULT;
++    }
++
++    return 0;
++}
++
++static int do_check_fastbootd(void __user *arg)
++{
++    struct ksu_check_fastbootd_cmd cmd;
++
++    cmd.requested = ksu_is_fastbootd_requested();
++
++    if (cmd.requested) {
++        pr_warn("fastbootd rescue requested!\n");
++    }
++
++    if (copy_to_user(arg, &cmd, sizeof(cmd))) {
++        pr_err("check_fastbootd: copy_to_user failed\n");
 +        return -EFAULT;
 +    }
 +
@@ -10669,6 +11436,85 @@ index 0000000000000000000000000000000000000000..62b5234a59a1c245c167928ca4bbec81
 +    return 0;
 +}
 +
++/*
++ * Resolve symbols of the running kernel image, exported or not, matching
++ * them like ksuinit's /proc/kallsyms walk. Userspace uses this to bind a
++ * module's undefined symbols before init_module, so the kernel never parses
++ * the module ELF itself.
++ */
++static int do_lookup_symbols(void __user *arg)
++{
++    struct ksu_lookup_symbols_cmd cmd;
++    const u64 __user *unames;
++    u64 __user *uaddrs;
++    char **names;
++    unsigned long *addrs;
++    int ret = 0;
++    u32 i;
++
++    if (copy_from_user(&cmd, arg, sizeof(cmd)))
++        return -EFAULT;
++
++    if (cmd.flags) {
++        pr_err("lookup_symbols: unsupported flags 0x%x\n", cmd.flags);
++        return -EINVAL;
++    }
++    if (!cmd.count || cmd.count > KSU_LOOKUP_SYMBOLS_MAX)
++        return -EINVAL;
++
++    names = kvcalloc(cmd.count, sizeof(*names), GFP_KERNEL);
++    addrs = kvcalloc(cmd.count, sizeof(*addrs), GFP_KERNEL);
++    if (!names || !addrs) {
++        ret = -ENOMEM;
++        goto out;
++    }
++
++    unames = (const u64 __user *)(uintptr_t)cmd.names;
++    uaddrs = (u64 __user *)(uintptr_t)cmd.addrs;
++    for (i = 0; i < cmd.count; i++) {
++        u64 uname;
++        char *name;
++
++        if (get_user(uname, unames + i)) {
++            ret = -EFAULT;
++            goto out;
++        }
++        name = strndup_user((const char __user *)(uintptr_t)uname, KSYM_NAME_LEN);
++        if (IS_ERR(name)) {
++            // An overlong name cannot be a kernel symbol: report it missing.
++            if (PTR_ERR(name) == -EINVAL)
++                continue;
++            ret = PTR_ERR(name);
++            goto out;
++        }
++        if (!*name) {
++            kfree(name);
++            continue;
++        }
++        names[i] = name;
++    }
++
++    ret = ksu_lookup_kernel_symbols((const char *const *)names, addrs, cmd.count);
++    if (ret < 0)
++        goto out;
++
++    for (i = 0; i < cmd.count; i++) {
++        if (put_user((u64)addrs[i], uaddrs + i)) {
++            ret = -EFAULT;
++            goto out;
++        }
++    }
++
++out:
++    if (names) {
++        for (i = 0; i < cmd.count; i++)
++            kfree(names[i]);
++    }
++    kvfree(names);
++    kvfree(addrs);
++    return ret;
++}
++
 +// IOCTL handlers mapping table
 +// clang-format off
 +static const struct ksu_ioctl_cmd_map ksu_ioctl_handlers[] = {
@@ -10700,13 +11546,19 @@ index 0000000000000000000000000000000000000000..62b5234a59a1c245c167928ca4bbec81
 +        .cmd = KSU_IOCTL_SET_SEPOLICY,
 +        .name = "SET_SEPOLICY",
 +        .handler = do_set_sepolicy,
-+        .perm_check = only_root
++        .perm_check = require_load_policy_perm
 +    },
 +    {
 +        .cmd = KSU_IOCTL_CHECK_SAFEMODE,
 +        .name = "CHECK_SAFEMODE",
 +        .handler = do_check_safemode,
 +        .perm_check = always_allow
++    },
++    {
++        .cmd = KSU_IOCTL_CHECK_FASTBOOTD,
++        .name = "CHECK_FASTBOOTD",
++        .handler = do_check_fastbootd,
++        .perm_check = only_root
 +    },
 +    {
 +        .cmd = KSU_IOCTL_GET_ALLOW_LIST,
@@ -10811,12 +11663,30 @@ index 0000000000000000000000000000000000000000..62b5234a59a1c245c167928ca4bbec81
 +        .handler = do_get_sulog_fd,
 +        .perm_check = only_root
 +    },
-+    { 
-+        .cmd = KSU_IOCTL_DISABLE_ESCAPE_TO_ROOT, 
-+        .name = "DISABLE_ESCAPE_TO_ROOT", 
-+        .handler = do_disable_escape_to_root, 
++    {
++        .cmd = KSU_IOCTL_DISABLE_ESCAPE_TO_ROOT,
++        .name = "DISABLE_ESCAPE_TO_ROOT",
++        .handler = do_disable_escape_to_root,
 +        .perm_check = only_root,
 +        .allow_su_session = true
++    },
++    {
++        .cmd = KSU_IOCTL_LOOKUP_SYMBOLS,
++        .name = "LOOKUP_SYMBOLS",
++        .handler = do_lookup_symbols,
++        .perm_check = only_root
++    },
++    {
++        .cmd = KSU_IOCTL_GET_UID_POLICY_SNAPSHOT,
++        .name = "GET_UID_POLICY_SNAPSHOT",
++        .handler = ksu_uid_policy_get_snapshot,
++        .perm_check = manager_or_root
++    },
++    {
++        .cmd = KSU_IOCTL_GET_UID_POLICY_EVENT_FD,
++        .name = "GET_UID_POLICY_EVENT_FD",
++        .handler = ksu_uid_policy_get_event_fd,
++        .perm_check = manager_or_root
 +    },
 +    {
 +        .cmd = 0,
@@ -10832,7 +11702,7 @@ index 0000000000000000000000000000000000000000..62b5234a59a1c245c167928ca4bbec81
 +    int i;
 +
 +#ifdef CONFIG_KSU_DEBUG
-+    pr_info("ksu ioctl: cmd=0x%x from uid=%d\n", cmd, current_uid().val);
++    pr_info_ratelimited("ksu ioctl: cmd=0x%x from uid=%d\n", cmd, current_uid().val);
 +#endif
 +
 +    for (i = 0; ksu_ioctl_handlers[i].handler; i++) {
@@ -10840,7 +11710,7 @@ index 0000000000000000000000000000000000000000..62b5234a59a1c245c167928ca4bbec81
 +            // Check permission first
 +            if (ksu_ioctl_handlers[i].perm_check && !ksu_ioctl_handlers[i].perm_check() &&
 +                !(ksu_ioctl_handlers[i].allow_su_session && ksu_is_su_session_fd(filp))) {
-+                pr_warn("ksu ioctl: permission denied for cmd=0x%x uid=%d\n", cmd, current_uid().val);
++                pr_warn_ratelimited("ksu ioctl: permission denied for cmd=0x%x uid=%d\n", cmd, current_uid().val);
 +                return -EPERM;
 +            }
 +            // Execute handler
@@ -10848,7 +11718,7 @@ index 0000000000000000000000000000000000000000..62b5234a59a1c245c167928ca4bbec81
 +        }
 +    }
 +
-+    pr_warn("ksu ioctl: unsupported command 0x%x\n", cmd);
++    pr_warn_ratelimited("ksu ioctl: unsupported command 0x%x\n", cmd);
 +    return -ENOTTY;
 +}
 +
@@ -10876,10 +11746,10 @@ index 0000000000000000000000000000000000000000..62b5234a59a1c245c167928ca4bbec81
 +}
 diff --git a/drivers/kernelsu/supercall/internal.h b/drivers/kernelsu/supercall/internal.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..ce62e9f806234410f0001af1bb28eb2b297f1179
+index 0000000000000000000000000000000000000000..3308d1c29e1756dcc74f0d562d11ff4991a63ba3
 --- /dev/null
 +++ b/drivers/kernelsu/supercall/internal.h
-@@ -0,0 +1,18 @@
+@@ -0,0 +1,19 @@
 +#ifndef __KSU_H_SUPERCALL_INTERNAL
 +#define __KSU_H_SUPERCALL_INTERNAL
 +
@@ -10889,6 +11759,7 @@ index 0000000000000000000000000000000000000000..ce62e9f806234410f0001af1bb28eb2b
 +
 +bool only_manager(void);
 +bool only_root(void);
++bool require_load_policy_perm(void);
 +bool manager_or_root(void);
 +bool always_allow(void);
 +bool allowed_for_su(void);
@@ -10900,15 +11771,17 @@ index 0000000000000000000000000000000000000000..ce62e9f806234410f0001af1bb28eb2b
 +#endif // __KSU_H_SUPERCALL_INTERNAL
 diff --git a/drivers/kernelsu/supercall/perm.c b/drivers/kernelsu/supercall/perm.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..974b5b4ec6a2682c78f3218703279b8e6342fb96
+index 0000000000000000000000000000000000000000..a101f84f101a388b62527dab9a369cc771c1740c
 --- /dev/null
 +++ b/drivers/kernelsu/supercall/perm.c
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,38 @@
 +#include <linux/types.h>
 +
 +#include "supercall/internal.h"
 +#include "manager/manager_identity.h"
 +#include "policy/allowlist.h"
++#include "util.h"
++#include "objsec.h"
 +
 +bool only_manager(void)
 +{
@@ -10918,6 +11791,12 @@ index 0000000000000000000000000000000000000000..974b5b4ec6a2682c78f3218703279b8e
 +bool only_root(void)
 +{
 +    return current_uid().val == 0;
++}
++
++bool require_load_policy_perm(void)
++{
++    return ksu_avc_has_perm_compat(current_sid(), SECINITSID_SECURITY, SECCLASS_SECURITY, SECURITY__LOAD_POLICY,
++                                   NULL) == 0;
 +}
 +
 +bool manager_or_root(void)
@@ -11120,10 +11999,11 @@ index 0000000000000000000000000000000000000000..7ec1f95cb3515bd1e73ba7220bd5d481
 +#endif // __KSU_H_SUPERCALL
 diff --git a/drivers/kernelsu/uapi/app_profile.h b/drivers/kernelsu/uapi/app_profile.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..bf3f6446db84c30f53faddd1cc0df7316b3751e9
+index 0000000000000000000000000000000000000000..d38172a99c4c7abb4193dc3c31997f0188d61c87
 --- /dev/null
 +++ b/drivers/kernelsu/uapi/app_profile.h
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,68 @@
++/* SPDX-License-Identifier: GPL-2.0-only WITH Linux-syscall-note */
 +#ifndef __KSU_UAPI_APP_PROFILE_H
 +#define __KSU_UAPI_APP_PROFILE_H
 +
@@ -11193,10 +12073,11 @@ index 0000000000000000000000000000000000000000..bf3f6446db84c30f53faddd1cc0df731
 +#endif
 diff --git a/drivers/kernelsu/uapi/feature.h b/drivers/kernelsu/uapi/feature.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..55d0a7cd0bfcfc64e00216a2a029637c736aa3d8
+index 0000000000000000000000000000000000000000..c540c2bd1256ce1892e5086e18d9e425a75f646f
 --- /dev/null
 +++ b/drivers/kernelsu/uapi/feature.h
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,17 @@
++/* SPDX-License-Identifier: GPL-2.0-only WITH Linux-syscall-note */
 +#ifndef __KSU_UAPI_FEATURE_H
 +#define __KSU_UAPI_FEATURE_H
 +
@@ -11215,10 +12096,11 @@ index 0000000000000000000000000000000000000000..55d0a7cd0bfcfc64e00216a2a029637c
 +#endif
 diff --git a/drivers/kernelsu/uapi/ksu.h b/drivers/kernelsu/uapi/ksu.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..501a5df6594bf7c536dd6e15e5bde8d140e3870b
+index 0000000000000000000000000000000000000000..f878e1570006beece02e6957fb831df3726c004a
 --- /dev/null
 +++ b/drivers/kernelsu/uapi/ksu.h
-@@ -0,0 +1,10 @@
+@@ -0,0 +1,11 @@
++/* SPDX-License-Identifier: GPL-2.0-only WITH Linux-syscall-note */
 +#ifndef __KSU_UAPI_KSU_H
 +#define __KSU_UAPI_KSU_H
 +
@@ -11232,10 +12114,11 @@ index 0000000000000000000000000000000000000000..501a5df6594bf7c536dd6e15e5bde8d1
 \ No newline at end of file
 diff --git a/drivers/kernelsu/uapi/selinux.h b/drivers/kernelsu/uapi/selinux.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..a33915ed712e0a44da8bb19c44bf5cee6ba37798
+index 0000000000000000000000000000000000000000..df7c483db51b6d1b9deca5d46d058dea5d7bf446
 --- /dev/null
 +++ b/drivers/kernelsu/uapi/selinux.h
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,32 @@
++/* SPDX-License-Identifier: GPL-2.0-only WITH Linux-syscall-note */
 +#ifndef __KSU_UAPI_SELINUX_H
 +#define __KSU_UAPI_SELINUX_H
 +
@@ -11269,10 +12152,11 @@ index 0000000000000000000000000000000000000000..a33915ed712e0a44da8bb19c44bf5cee
 +#endif
 diff --git a/drivers/kernelsu/uapi/sulog.h b/drivers/kernelsu/uapi/sulog.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..00931dd62077227fe559bdb7cc99d0e9ac581c73
+index 0000000000000000000000000000000000000000..c5f1484116525c82a4663a33ac2b4bf2cb28cdb8
 --- /dev/null
 +++ b/drivers/kernelsu/uapi/sulog.h
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,33 @@
++/* SPDX-License-Identifier: GPL-2.0-only WITH Linux-syscall-note */
 +#ifndef __KSU_UAPI_SULOG_H
 +#define __KSU_UAPI_SULOG_H
 +
@@ -11307,10 +12191,11 @@ index 0000000000000000000000000000000000000000..00931dd62077227fe559bdb7cc99d0e9
 +#endif
 diff --git a/drivers/kernelsu/uapi/supercall.h b/drivers/kernelsu/uapi/supercall.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..4f6dc48df72393cf082ee7df87ba80a9e9b4d071
+index 0000000000000000000000000000000000000000..78348a864817478fa9127efee9e7ca71950597ac
 --- /dev/null
 +++ b/drivers/kernelsu/uapi/supercall.h
-@@ -0,0 +1,189 @@
+@@ -0,0 +1,258 @@
++/* SPDX-License-Identifier: GPL-2.0-only WITH Linux-syscall-note */
 +#ifndef __KSU_UAPI_SUPERCALL_H
 +#define __KSU_UAPI_SUPERCALL_H
 +
@@ -11323,7 +12208,9 @@ index 0000000000000000000000000000000000000000..4f6dc48df72393cf082ee7df87ba80a9
 +// 3: scoped su-session driver fd
 +// 4: add KSU_GET_INFO_FLAG_BUNDLED
 +// 5: add EVENT_SERVICES with a start/skip result
-+static const __u32 KERNEL_SU_UAPI_VERSION = 5;
++// 6: add KSU_IOCTL_LOOKUP_SYMBOLS and KSU_GET_INFO_FLAG_PREINIT; modules.rc and preinit may live under /metadata/vold/ksu
++// 7: UID policy snapshots and change notifications
++static const __u32 KERNEL_SU_UAPI_VERSION = 7;
 +
 +/* Magic numbers for reboot hook to install fd */
 +static const __u32 KSU_INSTALL_MAGIC1 = 0xDEADBEEF;
@@ -11343,6 +12230,8 @@ index 0000000000000000000000000000000000000000..4f6dc48df72393cf082ee7df87ba80a9
 +static const __u32 KSU_GET_INFO_FLAG_LATE_LOAD = (1U << 2);
 +static const __u32 KSU_GET_INFO_FLAG_PR_BUILD = (1U << 3);
 +static const __u32 KSU_GET_INFO_FLAG_BUNDLED = (1U << 4);
++/* The preinit runner will run module preinit actions on boot */
++static const __u32 KSU_GET_INFO_FLAG_PREINIT = (1U << 5);
 +
 +struct ksu_get_info_cmd {
 +    __u32 version; /* Output: KERNEL_SU_VERSION */
@@ -11384,6 +12273,10 @@ index 0000000000000000000000000000000000000000..4f6dc48df72393cf082ee7df87ba80a9
 +
 +struct ksu_check_safemode_cmd {
 +    __u8 in_safe_mode; /* Output: true if in safe mode, false otherwise */
++};
++
++struct ksu_check_fastbootd_cmd {
++    __u8 requested; /* Output: true if fastbootd rescue was requested */
 +};
 +
 +/* deprecated */
@@ -11466,6 +12359,62 @@ index 0000000000000000000000000000000000000000..4f6dc48df72393cf082ee7df87ba80a9
 +    __u32 flags; /* Input: reserved for future use, must be 0 */
 +};
 +
++/* UID grants do not include checks that depend on a particular process. */
++struct ksu_uid_policy {
++    __u32 uid;
++    __u8 allow_su; /* Effective UID grant */
++    __u8 umount_modules; /* Effective module unmount policy */
++    __u16 reserved;
++};
++
++/*
++ * Returns all recorded UIDs except the default profile at UID 9999.
++ * Entries and metadata describe one generation. Entry order is not defined.
++ * Generations belong to the current kernel module instance, not persistent storage.
++ * On ENOSPC, count and metadata are returned without copying any entries.
++ */
++struct ksu_get_uid_policy_snapshot_cmd {
++    __aligned_u64 entries; /* Input: pointer to ksu_uid_policy array */
++    __aligned_u64 generation; /* Output: snapshot generation */
++    __u32 capacity; /* Input: array capacity in entries */
++    __u32 count; /* Output: required entry count */
++    __u32 manager_appid; /* Output: 0xffffffff if no manager */
++    __u8 default_umount_modules; /* Output: default for ordinary unrecorded UIDs */
++    __u8 reserved[3]; /* Input: must be 0; output: 0 */
++};
++
++/*
++ * Returns a CLOEXEC fd. poll reports POLLIN when generation has changed.
++ * read returns one ksu_uid_policy_event and only then advances this fd's
++ * generation. Read the event before fetching a new snapshot. Changes may be
++ * combined. Independent fds have independent cursors; dup shares a cursor.
++ */
++struct ksu_get_uid_policy_event_fd_cmd {
++    __aligned_u64 generation; /* Input: last snapshot generation, or 0 for an initial event */
++    __u32 flags; /* Input: must be 0 */
++    __u32 reserved; /* Input: must be 0 */
++};
++
++struct ksu_uid_policy_event {
++    __aligned_u64 generation;
++};
++
++/*
++ * Batch kernel image symbol lookup. Returns the number of symbols found; the
++ * address of a symbol that does not exist in the running kernel is set to 0.
++ * Matches like ksuinit's /proc/kallsyms walk: a kernel symbol name is cut at
++ * its first '$', else at ".llvm.", and the first match in kallsyms order wins.
++ * Module symbols are never returned.
++ */
++struct ksu_lookup_symbols_cmd {
++    __aligned_u64 names; /* Input: user pointer to `count` user pointers to null-terminated names */
++    __aligned_u64 addrs; /* Output: user pointer to `count` __u64 symbol addresses */
++    __u32 count; /* Input: number of symbols, at most KSU_LOOKUP_SYMBOLS_MAX */
++    __u32 flags; /* Input: reserved for future use, must be 0 */
++};
++
++static const __u32 KSU_LOOKUP_SYMBOLS_MAX = 1024;
++
 +static const __u8 KSU_UMOUNT_WIPE = 0; /* ignore everything and wipe list */
 +static const __u8 KSU_UMOUNT_ADD = 1; /* add entry (path + flags) */
 +static const __u8 KSU_UMOUNT_DEL = 2; /* delete entry, strcmp */
@@ -11498,6 +12447,10 @@ index 0000000000000000000000000000000000000000..4f6dc48df72393cf082ee7df87ba80a9
 +static const __u32 KSU_IOCTL_SET_INIT_PGRP = _IO('K', 19);
 +static const __u32 KSU_IOCTL_GET_SULOG_FD = _IOW('K', 20, struct ksu_get_sulog_fd_cmd);
 +static const __u32 KSU_IOCTL_DISABLE_ESCAPE_TO_ROOT = _IO('K', 21);
++static const __u32 KSU_IOCTL_LOOKUP_SYMBOLS = _IOW('K', 22, struct ksu_lookup_symbols_cmd);
++static const __u32 KSU_IOCTL_CHECK_FASTBOOTD = _IOC(_IOC_READ, 'K', 23, 0);
++static const __u32 KSU_IOCTL_GET_UID_POLICY_SNAPSHOT = _IOWR('K', 24, struct ksu_get_uid_policy_snapshot_cmd);
++static const __u32 KSU_IOCTL_GET_UID_POLICY_EVENT_FD = _IOW('K', 25, struct ksu_get_uid_policy_event_fd_cmd);
 +
 +#endif
 diff --git a/fs/Makefile b/fs/Makefile
