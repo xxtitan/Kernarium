@@ -806,19 +806,21 @@ public struct InstanceFiles: Sendable {
         var action = decision.action
         if action.isRefusal { throw InstanceError.refused(decision.reason) }
         if action == .reset {
-            try? removeAll()
+            try removeAll()
             action = .create
         }
+        let stale = InstanceError.refused("The virtual machine changed after the start was planned. Start again.")
         if action == .create {
             try manager.createDirectory(at: directory, withIntermediateDirectories: true)
             // The decision to create said no disk was here; a disk that has
             // appeared since is never removed (`requireNoDisk`).
-            try requireNoDisk()
+            let entries = try requireNoDisk()
             try removeForNewGuest(data)
+            // Even without a data disk a pending update can still be restored.
+            guard try decide(for: release).action == .create else { throw stale }
             // A disk made at the next start is a new installation, whatever
             // identity an earlier one left beside it.
-            for entry in (try? io.list(directory)) ?? []
-            where entry.hasPrefix(Self.identityFile) {
+            for entry in entries where entry.hasPrefix(Self.identityFile) {
                 try removeForNewGuest(directory.appendingPathComponent(entry))
             }
             // And no inbox: a notice about a message of the old disk is no longer true.
@@ -832,12 +834,10 @@ public struct InstanceFiles: Sendable {
             try write(created)
             return created
         }
-        guard var current = try readState() else { throw InstanceError.state("This virtual machine has no instance.json.") }
+        guard var current = try readState() else { throw stale }
         let flags = InstanceFlags(retry: action == .retry, restoreSnapshot: action == .restore)
         let (fresh, snapshot) = plan(for: release, state: current, flags: flags)
-        guard fresh.action == action, fresh.pendingStart == decision.pendingStart else {
-            throw InstanceError.refused("The virtual machine changed after the start was planned. Start again.")
-        }
+        guard fresh.action == action, fresh.pendingStart == decision.pendingStart else { throw stale }
         if action == .boot || action == .retry {
             current.lastBooted = when
             try write(current)

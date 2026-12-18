@@ -328,6 +328,25 @@ class InstanceFiles(unittest.TestCase):
                 (instance / updating.pending_update["snapshot"]).read_bytes(), b"before"
             )
 
+    def test_an_old_create_cannot_replace_the_record_of_a_recoverable_update(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="android-instance-") as temporary:
+            instance = Path(temporary) / "instance"
+            first = release("rel-a", 100, "a" * 64)
+            create, _ = self.apply(instance, first)
+            data = instance / "data.img"
+            data.write_bytes(b"before")
+            identity = instance / android_instance.IDENTITY_FILE
+            identity.write_bytes(b"keep")
+            _, pending = self.apply(instance, release())
+            data.unlink()
+
+            with self.assertRaises(android_instance.InstanceError):
+                android_instance.apply(instance, first, create)
+            self.assertEqual(android_instance.read_state(instance), pending)
+            self.assertEqual(identity.read_bytes(), b"keep")
+            self.apply(instance, first, restore_snapshot=True)
+            self.assertEqual(data.read_bytes(), b"before")
+
     def test_a_restore_cannot_switch_to_another_pending_update(self) -> None:
         for explicit in (True, False):
             with (
@@ -881,6 +900,18 @@ class InstanceFiles(unittest.TestCase):
             )
             android_instance.apply(instance, rel, reset, now=lambda: NOW)
             self.assertFalse((instance / "data.img").exists() or identity.exists())
+
+    def test_a_create_never_unlinks_an_existing_data_entry(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="android-instance-") as temporary:
+            instance = Path(temporary)
+            target = release()
+            decision = android_instance.decide(None, False, False, target)
+            data = instance / "data.img"
+            data.symlink_to("unavailable")
+            with self.assertRaises(android_instance.InstanceError):
+                android_instance.apply(instance, target, decision)
+            self.assertEqual(os.readlink(data), "unavailable")
+            self.assertIsNone(android_instance.read_state(instance))
 
     def test_a_restore_decided_before_the_update_ended_changes_nothing(self) -> None:
         with tempfile.TemporaryDirectory(prefix="android-instance-") as temporary:

@@ -371,6 +371,23 @@ struct InstanceFileTests {
         #expect(try files.readState() == state)
     }
 
+    @Test func anOldCreateCannotReplaceTheRecordOfARecoverableUpdate() throws {
+        let (files, root, first) = try started()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let create = InstanceRules.decide(state: nil, dataDiskExists: false, snapshotExists: false, release: first)
+        try Data("keep".utf8).write(to: files.identity)
+        let target = release()
+        let pending = try files.apply(files.decide(for: target), release: target)
+        try FileManager.default.removeItem(at: files.data)
+
+        #expect(throws: InstanceError.self) { try files.apply(create, release: first) }
+        #expect(try files.readState() == pending)
+        #expect(try Data(contentsOf: files.identity) == Data("keep".utf8))
+        let restore = try files.decide(for: first, flags: InstanceFlags(restoreSnapshot: true))
+        try files.apply(restore, release: first)
+        #expect(try Data(contentsOf: files.data) == Data("android data".utf8))
+    }
+
     @Test func anUpdateSnapshotsTheDataAndCompletingItDeletesTheSnapshot() throws {
         let (files, root, _) = try started()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -621,6 +638,24 @@ struct InstanceFileTests {
         let before = try Data(contentsOf: files.state)
         #expect(throws: InstanceError.self) { try files.apply(decision, release: older) }
         #expect(try Data(contentsOf: files.state) == before)
+    }
+
+    @Test func aResetThatFailedToEraseDoesNotPublishANewGuest() throws {
+        let (files, root, _) = try started()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let old = try #require(try files.readState())
+        let target = release()
+        let reset = try files.decide(for: target, flags: InstanceFlags(reset: true))
+        var io = SnapshotFileOperations.live
+        let remove = io.remove
+        io.remove = { url in
+            if url.path == files.state.path { throw POSIXError(.EIO) }
+            try remove(url)
+        }
+        let flaky = InstanceFiles(directory: files.directory, io: io)
+        #expect(throws: POSIXError.self) { try flaky.apply(reset, release: target) }
+        #expect(try files.readState() == old)
+        #expect(!files.firstBootPending)
     }
 
     @Test func resetDeletesTheInstanceAndCreatesItAnew() throws {

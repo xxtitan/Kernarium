@@ -166,7 +166,7 @@ extension InstanceFiles {
     /// data disk was there, and a start then removes none. The folder is
     /// listed again just before the first removal, and a disk that has
     /// appeared since, or a listing that fails, refuses with nothing removed.
-    func requireNoDisk() throws {
+    func requireNoDisk() throws -> [String] {
         let names: [String]
         do {
             names = try io.list(directory)
@@ -176,6 +176,7 @@ extension InstanceFiles {
         if names.contains(where: Self.isDisk) {
             throw InstanceError.refused(InstanceRules.dataWithoutRecordReason)
         }
+        return names
     }
 
     /// The one removal of Set Up and of the create a start applies. A guarded

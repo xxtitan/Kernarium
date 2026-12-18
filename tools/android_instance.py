@@ -586,31 +586,26 @@ def _apply(
         for entry in [data, instance / STATE_FILE, *instance.glob(SNAPSHOT_PREFIX + "*")]:
             entry.unlink(missing_ok=True)
         action = "create"
-    if action == "create":
-        if data.is_file():
-            raise InstanceError(
-                "a data disk appeared while this start waited for the installation "
-                "(another start created it): start again"
-            )
-        data.unlink(missing_ok=True)
-        # A disk made at the next start is a new installation, whatever
-        # identity an earlier one left beside it.
-        remove_identity(instance)
-        state = _new_state(release, when)
-        write_state(instance, state)
-        return state
     state = read_state(instance)
-    if state is None:
-        raise InstanceError("the instance changed after the start was planned")
     current = decide(
         state,
-        data.is_file(),
+        # A create needs an unused name, even when a link points nowhere.
+        os.path.lexists(data) if action == "create" else data.is_file(),
         has_snapshot(instance, state),
         release,
         Flags(retry=action == "retry", restore_snapshot=action == "restore"),
     )
     if current.action != action or current.pending_start != decision.pending_start:
         raise InstanceError("the instance changed after the start was planned: start again")
+    if action == "create":
+        # A disk made at the next start is a new installation, whatever
+        # identity an earlier one left beside it.
+        remove_identity(instance)
+        state = _new_state(release, when)
+        write_state(instance, state)
+        return state
+    if state is None:
+        raise InstanceError("the instance changed after the start was planned")
     if action in ("boot", "retry"):
         updated = replace(state, last_booted=when)
         write_state(instance, updated)
