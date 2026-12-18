@@ -398,7 +398,7 @@ class StageSystemImageTests(unittest.TestCase):
         )
 
 
-class GappsOptionTests(unittest.TestCase):
+class CompanionOptionTests(unittest.TestCase):
     def setUp(self):
         self.root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.release = make_release(self.root / "releases").resolve()
@@ -412,10 +412,14 @@ class GappsOptionTests(unittest.TestCase):
         with mock.patch("sys.stdout"), mock.patch("sys.stderr"):
             return self.module.main(
                 [
-                    "--release", str(self.release),
-                    "--output", str(self.root / "out"),
-                    "--ksu-acceptance", str(self.root / "no-ksu.env"),
-                    "--gapps-acceptance", str(self.root / "no-gapps.env"),
+                    "--release",
+                    str(self.release),
+                    "--output",
+                    str(self.root / "out"),
+                    "--ksu-acceptance",
+                    str(self.root / "no-ksu.env"),
+                    "--gapps-acceptance",
+                    str(self.root / "no-gapps.env"),
                     *options,
                 ]
             )
@@ -435,7 +439,7 @@ class GappsOptionTests(unittest.TestCase):
         self.assertEqual(command[command.index("--release") + 1], str(self.release))
         self.assertGreater(self.builder.call_args.kwargs["timeout"], 0)
         built = pathlib.Path(command[command.index("--output") + 1])
-        self.assertEqual(self.publish.call_args.kwargs["gapps_source"], built)
+        self.assertEqual(self.publish.call_args.kwargs["gapps_source"].directory, built)
         self.assertFalse(built.parent.exists())
 
     def test_build_timeout_is_reported_before_publication(self):
@@ -449,7 +453,9 @@ class GappsOptionTests(unittest.TestCase):
         archive.touch()
         link = self.root / "link.zip"
         link.symlink_to(archive)
-        self.builder.return_value = subprocess.CompletedProcess([], 1, "", "input must not be a symlink")
+        self.builder.return_value = subprocess.CompletedProcess(
+            [], 1, "", "input must not be a symlink"
+        )
         with self.assertRaisesRegex(SystemExit, "input must not be a symlink"):
             self.stage("--gapps-inputs", str(link))
         self.builder.assert_called_once()
@@ -467,6 +473,31 @@ class GappsOptionTests(unittest.TestCase):
                 self.stage(*options)
             self.assertEqual(raised.exception.code, 2)
         self.builder.assert_not_called()
+        self.publish.assert_not_called()
+
+    def test_companion_directory_links_are_not_resolved_before_verification(self):
+        link = self.root / "link"
+        link.symlink_to(self.root, target_is_directory=True)
+        # The small release fixture has no init_boot partition.
+        with mock.patch.object(self.module.magisk_image, "read_partition", return_value=b"stock"):
+            for option in ("--ksu-artifact", "--gapps-artifact"):
+                with (
+                    self.subTest(option=option),
+                    self.assertRaisesRegex(SystemExit, "real directory"),
+                ):
+                    self.stage(option, str(link))
+        self.builder.return_value = subprocess.CompletedProcess([], 1, "", "linked inputs")
+        with self.assertRaisesRegex(SystemExit, "linked inputs"):
+            self.stage("--ksu-inputs", str(link))
+        command = self.builder.call_args.args[0]
+        self.assertEqual(command[command.index("--ksu-inputs") + 1], str(link))
+        self.publish.assert_not_called()
+
+    def test_ksu_build_timeout_keeps_the_current_image(self):
+        self.builder.side_effect = subprocess.TimeoutExpired("builder", 123)
+        with self.assertRaisesRegex(SystemExit, "KernelSU build timed out after 123 seconds"):
+            self.stage("--ksu-inputs", str(self.root))
+        self.assertGreater(self.builder.call_args.kwargs["timeout"], 0)
         self.publish.assert_not_called()
 
 

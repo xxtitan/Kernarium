@@ -25,7 +25,8 @@ disk (`producer.system_disk_sha256`) and staging verified the disk against it:
 the AOT artifact made from the proof as built (`tools/aot/release_artifact.py
 build --release DIR`) is then one the staged proof boots with, beside one made
 from the staged directory, and `--aot-artifact DIR` refuses an artifact that
-was made from another release before anything is staged.
+was made from another release before anything is staged. A GApps proof
+records the stock disk separately and uses the staged manifest for AOT.
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
 sys.dont_write_bytecode = True
 
@@ -57,11 +59,10 @@ KERNEL_DESCRIPTOR = ROOT / KERNEL_DESCRIPTOR_RELATIVE
 DISK_TOOL = ROOT / "android/lineage-24/tools/ubd-disk.py"
 ROOT_VERIFIER = ROOT / "android/lineage-24/tools/verify-magisk-boot.py"
 KSU_BUILDER = ROOT / "android/lineage-24/tools/ksu-boot.py"
-KSU_VERIFIER = ROOT / "android/lineage-24/tools/verify-ksu-boot.py"
+KSU_BUILD_TIMEOUT = 5 * 60
 DEFAULT_KSU_ACCEPTANCE = ROOT / "android/lineage-24/metadata/accepted-ksu.env"
 DEFAULT_KSU_ROOT = ROOT / ".build/android/ksu"
 GAPPS_BUILDER = ROOT / "android/lineage-24/tools/gapps-system.py"
-GAPPS_VERIFIER = ROOT / "android/lineage-24/tools/verify-gapps-system.py"
 # Allow for archive retries, three EROFS repacks and a guest boot for ART.
 GAPPS_BUILD_TIMEOUT = 2 * 60 * 60
 DEFAULT_GAPPS_ACCEPTANCE = ROOT / "android/lineage-24/metadata/accepted-gapps.env"
@@ -273,27 +274,34 @@ def verify_root_files(release: Path) -> None:
         )
 
 
-def verify_ksu_files(staged: Path) -> None:
-    verified = subprocess.run(
-        [sys.executable, "-B", str(KSU_VERIFIER), "--system", str(staged)],
-        capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL,
-    )
-    if verified.returncode != 0:
-        detail = (verified.stderr.strip() or verified.stdout.strip()).splitlines()
-        raise StageError(f"the staged KernelSU files do not verify: {detail[-1] if detail else 'no reason given'}")
+class Companion(NamedTuple):
+    directory: Path
+    accepted: dict[str, str] | None = None
 
 
-def verify_gapps_files(staged: Path, release: Path | None = None) -> None:
-    cmd = [sys.executable, "-B", str(GAPPS_VERIFIER), "--system", str(staged)]
-    if release is not None:
-        cmd += ["--release", str(release)]
-    verified = subprocess.run(
-        cmd,
-        capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL,
-    )
-    if verified.returncode != 0:
-        detail = (verified.stderr.strip() or verified.stdout.strip()).splitlines()
-        raise StageError(f"the staged GApps files do not verify: {detail[-1] if detail else 'no reason given'}")
+def build_companion(
+    label: str, command: list[str], timeout: int, temp_holder: list[Path], name: str
+) -> Companion:
+    work = Path(tempfile.mkdtemp(prefix=f".stage-{name}."))
+    temp_holder.append(work)
+    built = work / name
+    try:
+        result = subprocess.run(
+            [sys.executable, "-B", *command, "--output", str(built)],
+            capture_output=True,
+            text=True,
+            check=False,
+            stdin=subprocess.DEVNULL,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise StageError(f"{label} build timed out after {error.timeout} seconds") from error
+    if result.returncode != 0:
+        detail = (result.stderr.strip() or result.stdout.strip()).splitlines()
+        raise StageError(
+            f"cannot synthesize {label} files: {detail[-1] if detail else 'no reason given'}"
+        )
+    return Companion(built)
 
 
 def prepare_gapps_source(
@@ -306,34 +314,18 @@ def prepare_gapps_source(
     gapps_acceptance: Path,
     gapps_root: Path,
     temp_holder: list[Path],
-) -> Path | None:
+) -> Companion | None:
     if build_gapps or gapps_inputs is not None:
-        work = Path(tempfile.mkdtemp(prefix=".stage-gapps."))
-        temp_holder.append(work)
-        built = work / gapps_image.GAPPS_DIRECTORY
-        command = [
-            sys.executable, "-B", str(GAPPS_BUILDER), "build",
-            "--release", str(release),
-            "--output", str(built),
-        ]
+        command = [str(GAPPS_BUILDER), "build", "--release", str(release)]
         if gapps_inputs is not None:
-            # Preserve links for the builder's local input checks.
             command += ["--gapps-inputs", str(gapps_inputs.absolute())]
-        try:
-            result = subprocess.run(
-                command, capture_output=True, text=True, check=False,
-                stdin=subprocess.DEVNULL, timeout=GAPPS_BUILD_TIMEOUT,
-            )
-        except subprocess.TimeoutExpired as error:
-            raise StageError(f"GApps build timed out after {error.timeout} seconds") from error
-        if result.returncode != 0:
-            detail = (result.stderr.strip() or result.stdout.strip()).splitlines()
-            raise StageError(f"cannot synthesize GApps files: {detail[-1] if detail else 'no reason given'}")
-        return built
+        return build_companion(
+            "GApps", command, GAPPS_BUILD_TIMEOUT, temp_holder, gapps_image.GAPPS_DIRECTORY
+        )
     if gapps_artifact is not None:
-        artifact = gapps_artifact.resolve()
+        artifact = gapps_artifact.absolute()
         gapps_image.verify_against_release(artifact, release, StageError)
-        return artifact
+        return Companion(artifact)
     if manifest.get("acceptance") == "accepted" and gapps_acceptance.is_file():
         accepted_gapps = gapps_image.read_accepted(gapps_acceptance, StageError)
         if (
@@ -341,13 +333,15 @@ def prepare_gapps_source(
             and accepted_gapps[gapps_image.ARCHIVES_KEY] == "yes"
         ):
             dir_name = manifest.get("directory_name") or release.name
-            installed = (gapps_root / dir_name).resolve()
+            installed = (gapps_root / dir_name).absolute()
             if not installed.is_dir():
                 raise StageError(
                     f"accepted-gapps.env requires the GApps artifact at {installed}, which is not installed"
                 )
-            gapps_image.verify_against_release(installed, release, StageError, accepted=accepted_gapps)
-            return installed
+            gapps_image.verify_against_release(
+                installed, release, StageError, accepted=accepted_gapps
+            )
+            return Companion(installed, accepted_gapps)
     return None
 
 
@@ -360,30 +354,23 @@ def prepare_ksu_source(
     ksu_acceptance: Path,
     ksu_root: Path,
     temp_holder: list[Path],
-) -> Path | None:
-    if ksu_artifact is not None and ksu_inputs is not None:
-        raise StageError("--ksu-artifact and --ksu-inputs are mutually exclusive")
+) -> Companion | None:
     if ksu_inputs is not None:
-        work = Path(tempfile.mkdtemp(prefix=".stage-ksu."))
-        temp_holder.append(work)
-        built = work / ksu_image.KSU_DIRECTORY
-        result = subprocess.run(
-            [
-                sys.executable, "-B", str(KSU_BUILDER), "build",
-                "--release", str(release),
-                "--ksu-inputs", str(ksu_inputs.resolve()),
-                "--output", str(built),
-            ],
-            capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL,
+        command = [
+            str(KSU_BUILDER),
+            "build",
+            "--release",
+            str(release),
+            "--ksu-inputs",
+            str(ksu_inputs.absolute()),
+        ]
+        return build_companion(
+            "KernelSU", command, KSU_BUILD_TIMEOUT, temp_holder, ksu_image.KSU_DIRECTORY
         )
-        if result.returncode != 0:
-            detail = (result.stderr.strip() or result.stdout.strip()).splitlines()
-            raise StageError(f"cannot synthesize KernelSU files: {detail[-1] if detail else 'no reason given'}")
-        return built
     if ksu_artifact is not None:
-        artifact = ksu_artifact.resolve()
+        artifact = ksu_artifact.absolute()
         ksu_image.verify_against_release(artifact, release, StageError)
-        return artifact
+        return Companion(artifact)
     if manifest.get("acceptance") == "accepted" and ksu_acceptance.is_file():
         accepted_ksu = ksu_image.read_accepted(ksu_acceptance, StageError)
         if (
@@ -391,13 +378,13 @@ def prepare_ksu_source(
             and accepted_ksu[ksu_image.ARCHIVES_KEY] == "yes"
         ):
             dir_name = manifest.get("directory_name") or release.name
-            installed = (ksu_root / dir_name).resolve()
+            installed = (ksu_root / dir_name).absolute()
             if not installed.is_dir():
                 raise StageError(
                     f"accepted-ksu.env requires the KernelSU artifact at {installed}, which is not installed"
                 )
             ksu_image.verify_against_release(installed, release, StageError, accepted=accepted_ksu)
-            return installed
+            return Companion(installed, accepted_ksu)
     return None
 
 
@@ -613,24 +600,18 @@ def verify_staged_disk(staged: Path, recorded: str | None) -> str:
     return digest
 
 
-def seal_proof(staged: dict, original_sha256: str, recorded: str | None):
+def seal_proof(staged: dict, original_sha256: str, *, has_companion: bool):
     """The step of staging that completes a proof's manifest once its files are
     staged: it verifies the staged disk (verify_staged_disk) and returns the
-    manifest's bytes. An AOT artifact is made from the proof as built and
-    records that manifest's digest, so the staged manifest names it
-    (`proof_staging.original_manifest_sha256`) only where the proof as built
-    commits to the whole system disk and the disk that is published was just
-    verified against it, and records that disk's digest beside it
-    (`staged_disk_sha256`), the record the readers of a release's identity
-    require (runtime_release_identity.py). Without the commitment, nothing ties
-    the staged disk to the proof as built, so the proof is named by its own
-    bytes and an artifact made from the staged directory is the one it boots
-    with. A directory staged without this step has no such record, and its
-    alternate digest is ignored."""
+    manifest's bytes. Companions refer to the source manifest. Only a producer
+    commitment to this exact disk lets the runtime use an AOT artifact made
+    before staging."""
+
+    recorded = staged["producer"].get("system_disk_sha256")
 
     def seal(scratch: Path) -> bytes:
         digest = verify_staged_disk(scratch, recorded)
-        if recorded is not None:
+        if recorded is not None or has_companion:
             staged["proof_staging"]["original_manifest_sha256"] = original_sha256
             staged["proof_staging"]["staged_disk_sha256"] = digest
         return (json.dumps(staged, indent=2, sort_keys=True) + "\n").encode("utf-8")
@@ -685,7 +666,9 @@ def proof_notes(manifest: dict, staged: dict) -> list[str]:
         "until Erase virtual machine, and a guest made from this proof cannot start another system",
     ]
     original = staged["proof_staging"].get("original_manifest_sha256")
-    if original is not None:
+    if "system_disk_sha256" not in staged["producer"] and original is not None:
+        notes.append("named, for an AOT artifact, by its staged manifest only")
+    elif original is not None:
         notes.append(
             "named, for an AOT artifact, by the manifest it was staged from "
             f"(sha256 {original[:12]}) and by the staged one: it boots with the artifact made from "
@@ -714,6 +697,12 @@ def copy(source: Path, destination: Path) -> None:
         shutil.copyfile(source, destination)
 
 
+def copy_payload(directory: Path, name: str, destination: Path) -> None:
+    source = magisk_image.real_path_below(directory, name, StageError)
+    copy(source, destination)
+    shutil.copymode(source, destination, follow_symlinks=False)
+
+
 def stage(
     release: Path,
     output: Path,
@@ -721,8 +710,8 @@ def stage(
     extra: list[str] = (),
     check=None,
     seal=None,
-    ksu_source: Path | None = None,
-    gapps_source: Path | None = None,
+    ksu_source: Companion | None = None,
+    gapps_source: Companion | None = None,
 ) -> None:
     """Stages the release's files and the `extra` ones (its root files, only at their
     two canonical paths); `manifest` stands for the manifest's bytes. The staged
@@ -736,31 +725,33 @@ def stage(
     output.parent.mkdir(parents=True, exist_ok=True)
     scratch = Path(tempfile.mkdtemp(prefix=f".{output.name}.", dir=output.parent))
     try:
+        for companion in (ksu_source, gapps_source):
+            if companion is not None:
+                magisk_image.real_directory(
+                    companion.directory, "the companion directory", StageError
+                )
         for relative in (*FILES, *extra):
             (scratch / relative).parent.mkdir(parents=True, exist_ok=True)
             if relative == MANIFEST and manifest is not None:
                 (scratch / relative).write_bytes(manifest)
             elif gapps_source is not None and relative == SYSTEM_DISK:
-                magisk_image.real_path_below(gapps_source, gapps_image.ARTIFACT_DISK_NAME, StageError)
-                copy(gapps_source / gapps_image.ARTIFACT_DISK_NAME, scratch / relative)
-                shutil.copymode(gapps_source / gapps_image.ARTIFACT_DISK_NAME, scratch / relative, follow_symlinks=False)
+                copy_payload(
+                    gapps_source.directory, gapps_image.ARTIFACT_DISK_NAME, scratch / relative
+                )
             elif gapps_source is not None and relative == PARTITION_LAYOUT:
-                magisk_image.real_path_below(gapps_source, gapps_image.ARTIFACT_LAYOUT_NAME, StageError)
-                copy(gapps_source / gapps_image.ARTIFACT_LAYOUT_NAME, scratch / relative)
-                shutil.copymode(gapps_source / gapps_image.ARTIFACT_LAYOUT_NAME, scratch / relative, follow_symlinks=False)
+                copy_payload(
+                    gapps_source.directory, gapps_image.ARTIFACT_LAYOUT_NAME, scratch / relative
+                )
             else:
                 magisk_image.real_path_below(release, relative, StageError)
                 copy(release / relative, scratch / relative)
         if gapps_source is not None:
             gapps_dest = scratch / gapps_image.GAPPS_DIRECTORY
-            gapps_dest.mkdir(parents=True, exist_ok=True)
-            gapps_image.check_gapps_directory(gapps_source, StageError)
-            magisk_image.real_path_below(gapps_source, gapps_image.MANIFEST_NAME, StageError)
-            copy(gapps_source / gapps_image.MANIFEST_NAME, gapps_dest / gapps_image.MANIFEST_NAME)
-            shutil.copymode(
-                gapps_source / gapps_image.MANIFEST_NAME,
+            gapps_dest.mkdir()
+            copy_payload(
+                gapps_source.directory,
+                gapps_image.MANIFEST_NAME,
                 gapps_dest / gapps_image.MANIFEST_NAME,
-                follow_symlinks=False,
             )
         if extra:
             try:
@@ -769,18 +760,20 @@ def stage(
                 raise StageError(f"the staged root files do not verify: {error}") from error
         if ksu_source is not None:
             ksu_dest = scratch / ksu_image.KSU_DIRECTORY
-            ksu_dest.mkdir(parents=True, exist_ok=True)
-            _, ksu_manifest, _ = ksu_image.check_ksu_directory(ksu_source, StageError)
-            for name in sorted({ksu_image.MANIFEST_NAME} | {PurePosixPath(p).name for p in ksu_image.ksu_files(ksu_manifest)}):
-                magisk_image.real_path_below(ksu_source, name, StageError)
-                copy(ksu_source / name, ksu_dest / name)
-                shutil.copymode(ksu_source / name, ksu_dest / name, follow_symlinks=False)
+            ksu_dest.mkdir()
+            for item in ksu_source.directory.iterdir():
+                copy_payload(ksu_source.directory, item.name, ksu_dest / item.name)
         if seal is not None:
             (scratch / MANIFEST).write_bytes(seal(scratch))
+        # Verify the copies that will be published against the selected descriptors.
         if gapps_source is not None:
-            verify_gapps_files(scratch, None if seal is not None else release)
+            gapps_image.verify_staged_system(
+                scratch, StageError, accepted=gapps_source.accepted, stock_release=release
+            )
         if ksu_source is not None:
-            verify_ksu_files(scratch)
+            ksu_image.verify_against_release(
+                ksu_dest, scratch, StageError, accepted=ksu_source.accepted
+            )
         if check is not None:
             check(scratch)
         previous = None
@@ -867,25 +860,35 @@ def main(argv: list[str] | None = None) -> int:
         help="refuse unless this AOT artifact (tools/aot/release_artifact.py) was made from the "
         "system being staged, as the launch compares them",
     )
-    parser.add_argument(
-        "--ksu-artifact", type=Path, metavar="DIR",
+    ksu = parser.add_mutually_exclusive_group()
+    ksu.add_argument(
+        "--ksu-artifact",
+        type=Path,
+        metavar="DIR",
         help="stage a prebuilt KernelSU artifact directory (android/lineage-24/tools/ksu-boot.py)",
     )
-    parser.add_argument(
-        "--ksu-inputs", type=Path, metavar="DIR",
+    ksu.add_argument(
+        "--ksu-inputs",
+        type=Path,
+        metavar="DIR",
         help="synthesize and stage KernelSU files from the four pinned inputs in DIR",
     )
     gapps = parser.add_mutually_exclusive_group()
     gapps.add_argument(
-        "--gapps-artifact", type=Path, metavar="DIR",
+        "--gapps-artifact",
+        type=Path,
+        metavar="DIR",
         help="stage a prebuilt MindTheGapps companion artifact directory (android/lineage-24/tools/gapps-system.py)",
     )
     gapps.add_argument(
-        "--gapps-inputs", type=Path, metavar="PATH",
+        "--gapps-inputs",
+        type=Path,
+        metavar="PATH",
         help="build and stage MindTheGapps Core from a local ZIP or directory",
     )
     gapps.add_argument(
-        "--build-gapps", action="store_true",
+        "--build-gapps",
+        action="store_true",
         help="build and stage MindTheGapps Core, downloading the pinned ZIP if needed",
     )
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
@@ -893,16 +896,22 @@ def main(argv: list[str] | None = None) -> int:
         "--acceptance", type=Path, default=DEFAULT_ACCEPTANCE, help=argparse.SUPPRESS
     )
     parser.add_argument("--releases", type=Path, default=DEFAULT_RELEASES, help=argparse.SUPPRESS)
-    parser.add_argument("--ksu-acceptance", type=Path, default=DEFAULT_KSU_ACCEPTANCE, help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--ksu-acceptance", type=Path, default=DEFAULT_KSU_ACCEPTANCE, help=argparse.SUPPRESS
+    )
     parser.add_argument("--ksu-root", type=Path, default=DEFAULT_KSU_ROOT, help=argparse.SUPPRESS)
-    parser.add_argument("--gapps-acceptance", type=Path, default=DEFAULT_GAPPS_ACCEPTANCE, help=argparse.SUPPRESS)
-    parser.add_argument("--gapps-root", type=Path, default=DEFAULT_GAPPS_ROOT, help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--gapps-acceptance", type=Path, default=DEFAULT_GAPPS_ACCEPTANCE, help=argparse.SUPPRESS
+    )
+    parser.add_argument(
+        "--gapps-root", type=Path, default=DEFAULT_GAPPS_ROOT, help=argparse.SUPPRESS
+    )
     arguments = parser.parse_args(argv)
 
     notes: list[str] = []
     root_files: list[str] = []
-    ksu_source: Path | None = None
-    gapps_source: Path | None = None
+    ksu_source: Companion | None = None
+    gapps_source: Companion | None = None
     temp_dirs: list[Path] = []
     seal = None
     try:
@@ -933,11 +942,6 @@ def main(argv: list[str] | None = None) -> int:
             manifest = parse_object(manifest_bytes, MANIFEST, strict=True)
             staged = check_proof(release, manifest, line)
             staged_manifest = (json.dumps(staged, indent=2, sort_keys=True) + "\n").encode("utf-8")
-            seal = seal_proof(
-                staged,
-                hashlib.sha256(manifest_bytes).hexdigest(),
-                manifest["producer"].get("system_disk_sha256"),
-            )
         elif is_proof:
             raise StageError(
                 "the release is an unsigned proof image, which only a developer build stages: "
@@ -965,14 +969,29 @@ def main(argv: list[str] | None = None) -> int:
             gapps_root=arguments.gapps_root,
             temp_holder=temp_dirs,
         )
-        if gapps_source is not None and seal is not None:
-            recorded_disk = (json.loads( (gapps_source / gapps_image.ARTIFACT_LAYOUT_NAME).read_text(encoding="utf-8") )["system_disk"]["sha256"])
-            seal = seal_proof(staged, hashlib.sha256(manifest_bytes).hexdigest(), recorded_disk)
+        if is_proof:
+            if gapps_source is not None:
+                # The companion verifier binds the stock disk to this layout. Retain
+                # the producer's commitment as provenance, never as the staged disk.
+                stock = staged["producer"].pop("system_disk_sha256", None)
+                if stock is not None:
+                    layout = read_strict_json(release / PARTITION_LAYOUT)
+                    if stock != layout["system_disk"]["sha256"]:
+                        raise StageError(
+                            "the stock disk does not match the sha256 the proof's producer recorded"
+                        )
+                    staged["proof_staging"]["stock_system_disk_sha256"] = stock
+            seal = seal_proof(
+                staged,
+                hashlib.sha256(manifest_bytes).hexdigest(),
+                has_companion=ksu_source is not None or gapps_source is not None,
+            )
         check = None
         if arguments.aot_artifact is not None:
 
             def check(staged_directory: Path, artifact: Path = arguments.aot_artifact) -> None:
                 check_aot_artifact(artifact, staged_directory)
+
         stage(
             release,
             arguments.output,
@@ -991,10 +1010,12 @@ def main(argv: list[str] | None = None) -> int:
                 )
             if ksu_source is not None:
                 notes.append(
-                    "KernelSU files: checked against the proof's own init_boot and metadata/kernelsu.env"
+                    "KernelSU files: checked against the proof's own init_boot and the companion manifest"
                 )
             if gapps_source is not None:
-                notes.append("GApps files: checked against metadata/gapps.env")
+                notes.append(
+                    "GApps files: checked against the stock layout and the companion manifest"
+                )
     except StageError as error:
         fail(str(error))
     finally:

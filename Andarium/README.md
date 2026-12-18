@@ -126,7 +126,8 @@ and downloads its pinned archive on a cache miss.
 Developer builds may stage an unsigned proof image (`--release DIR
 --unsigned-proof`, optionally `--aot-artifact DIR`), which runs only on a fresh
 or isolated guest instance (`ANDARIUM_GUEST_INSTANCE`) and is refused by
-Release archives.
+Release archives. A GApps proof keeps the producer's stock digest as provenance
+and accepts AOT artifacts built from its staged directory.
 
 Run hosted tests in the Simulator (after packaging Simulator slices with
 `package-ios-frameworks.sh --sdk simulator --runtimes android`; test action

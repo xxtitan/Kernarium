@@ -10,8 +10,6 @@ third-party payload is committed.
 
 from __future__ import annotations
 
-__import__("sys").dont_write_bytecode = True
-
 import argparse
 import hashlib
 import json
@@ -24,12 +22,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
-import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
+sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -561,7 +559,7 @@ class GappsSystemTests(unittest.TestCase):
                 files_map = {"etc/placeholder": f"stock-{pname}".encode()}
                 if pname == gapps_image.IDENTITY_PARTITION:
                     files_map[gapps_image.IDENTITY_FILE] = identity_build_prop
-                injected = {rel: f"gapps-{pname}-{rel}".encode("utf-8") * 8 for rel in req_files}
+                injected = {rel: f"gapps-{pname}-{rel}".encode() * 8 for rel in req_files}
                 if pname == "product" and schema == gapps_image.ARTIFACT_SCHEMA:
                     injected[gapps_image.ART_INIT_PATH] = gapps_image.ART_INIT
                     for rel, name in gapps_image.ART_CACHE_NAMES.items():
@@ -705,6 +703,40 @@ class GappsSystemTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, error),
             ):
                 gapps_image.check_gapps_directory(artifact, ValueError)
+
+    def test_a_proof_with_gapps_keeps_the_stock_binding_and_uses_its_own_aot_identity(self) -> None:
+        identity = runpy.run_path(str(ROOT / "Andarium/scripts/runtime_release_identity.py"))
+        with self.synthetic_artifact() as (repo, release, artifact):
+            source = release / "release-manifest.json"
+            record = artifact / "manifest.json"
+            staged = repo / "out"
+            proof = json.loads(source.read_bytes())
+            gapps = json.loads(record.read_bytes())
+            proof["acceptance"] = "unsigned-proof"
+            proof["android"]["signed"] = False
+            proof["release_id"] = gapps["release_id"] = f"unsigned-proof-{RELEASE_ID}"
+
+            def stage(stock):
+                proof["producer"] = {"system_disk_sha256": stock}
+                source.write_text(json.dumps(proof))
+                gapps["release_manifest_sha256"] = hashlib.sha256(source.read_bytes()).hexdigest()
+                record.write_text(json.dumps(gapps))
+                return run_py(
+                    ROOT / "Andarium/scripts/stage-system-image.py",
+                    "--release", release, "--unsigned-proof", "--gapps-artifact", artifact,
+                    "--output", staged,
+                )
+
+            good = stage(gapps["stock_system_disk_sha256"])
+            self.assertEqual(good.returncode, 0, good.stderr)
+            self.assertIsNone(identity["read_identity"](staged)[identity["AS_BUILT_KEY"]])
+            self.assertIn("by its staged manifest only", good.stdout)
+            gapps_image.verify_staged_system(staged, ValueError, stock_release=release)
+            before = (staged / "release-manifest.json").read_bytes()
+            bad = stage("1" * 64)
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("producer recorded", bad.stderr)
+            self.assertEqual((staged / "release-manifest.json").read_bytes(), before)
 
     def test_synthetic_artifact_verifies_stages_and_passes_archive_checks(self) -> None:
         with self.synthetic_artifact() as (repo, release_dir, artifact_dir):
