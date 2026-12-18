@@ -819,6 +819,16 @@ class GappsSystemTests(unittest.TestCase):
             self.assertTrue((staged_dir / "gapps/manifest.json").is_file())
             self.assertFalse((staged_dir / "gapps/system.img").exists())
 
+            # An equivalent manifest substituted after selection is not the accepted file.
+            staging = runpy.run_path(str(ROOT / "Andarium/scripts/stage-system-image.py"))
+            accepted = gapps_image.read_accepted(accepted_gapps_path, ValueError)
+            source = staging["Companion"](artifact_dir, accepted)
+            (artifact_dir / "manifest.json").write_bytes(gapps_manifest_bytes + b"\n")
+            with self.assertRaisesRegex(staging["StageError"], "manifest digest differs"):
+                staging["stage"](release_dir, staged_dir, gapps_source=source)
+            self.assertEqual((staged_dir / "gapps/manifest.json").read_bytes(), gapps_manifest_bytes)
+            (artifact_dir / "manifest.json").write_bytes(gapps_manifest_bytes)
+
             # 3. Check embedded artifacts (--android-release --gapps) with simulated .app
             fake_app = repo.parent / "Andarium.app"
             shutil.copytree(staged_dir, fake_app / "andarium-system")

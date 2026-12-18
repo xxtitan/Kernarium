@@ -1108,6 +1108,13 @@ class BuildAndVerifyTests(unittest.TestCase):
             check_tree = archive["_check_ksu_tree"]
             self.assertEqual(check_tree(report, staged, accepted, "staged"), manifest)
             self.assertEqual(report.errors, [])
+            staging = runpy.run_path(str(stager))
+            source = staging["Companion"](artifact, accepted)
+            (artifact / "manifest.json").write_bytes(manifest_bytes + b"\n")
+            with self.assertRaisesRegex(staging["StageError"], "manifest digest differs"):
+                staging["stage"](fx.release, staged, ksu_source=source)
+            self.assertEqual((staged / "ksu/manifest.json").read_bytes(), manifest_bytes)
+
             accepted["LINEAGE24_ACCEPTED_KSU_SCHEMA"] = "1"
             self.assertIsNone(check_tree(report, staged, accepted, "staged"))
             self.assertIn("schema", report.errors[0][1][0])
