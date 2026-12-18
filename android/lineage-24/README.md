@@ -751,7 +751,8 @@ ART starts, with the stock directory taking precedence.
 
 Qualify the staged image with a fresh data disk. Check its first-boot Android
 log with `tools/verify-gapps-system.py --system DIR --first-boot-log FILE`.
-The three packages must use their image artifacts and skip dexopt.
+The three packages must use their image artifacts and skip dexopt. The
+verifier reports package-level ART exceptions separately.
 
 ### Superseded releases
 

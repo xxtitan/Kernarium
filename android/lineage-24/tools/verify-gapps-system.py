@@ -49,6 +49,13 @@ def verify_first_boot(manifest: dict, log: str) -> None:
             location = "/system/framework/oat/arm64/" + Path(stem).name
         if f"({location}.odex) is kOatUpToDate with filter 'verify'" not in window:
             raise error(f"ART did not confirm the image artifact {location}.odex")
+    exceptions = window.count("ArtService: Unexpected package-level exception during dexopt")
+    if exceptions:
+        print(
+            f"warning: {exceptions} package-level ART exception(s) during first boot "
+            f"({len(skipped)} packages skipped). All three GApps used their image artifacts.",
+            file=sys.stderr,
+        )
 
 
 def main() -> None:

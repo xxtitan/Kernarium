@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import runpy
@@ -423,7 +424,12 @@ class GappsSystemTests(unittest.TestCase):
         rows.append("Watchdog: Resuming HandlerChecker: main thread for reason: dexopt.")
         log = "\n".join(rows)
         manifest = {"schema_version": gapps_image.ARTIFACT_SCHEMA}
-        verify(manifest, log)
+        exception = "ArtService: Unexpected package-level exception during dexopt"
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            verify(manifest, log + "\n" + exception)
+            self.assertEqual(stderr.getvalue(), "")
+            verify(manifest, log.replace(rows[-1], exception + "\n" + rows[-1]))
+            self.assertIn("warning: 1 package-level ART exception", stderr.getvalue())
         with self.assertRaisesRegex(SystemExit, "does not carry"):
             verify({"schema_version": 1}, log)
         for bad in (
@@ -434,6 +440,7 @@ class GappsSystemTests(unittest.TestCase):
             log + "\n" + log.replace("SKIPPED", "PERFORMED", 1),
             log.replace("SKIPPED", "PERFORMED", 1),
             log.replace("com.android.vending", "other.app"),
+            log.replace(rows[2], exception),
             log.replace("/system/framework/oat", "/data/dalvik-cache"),
         ):
             with self.assertRaises(SystemExit):
