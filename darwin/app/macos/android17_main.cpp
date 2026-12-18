@@ -268,19 +268,13 @@ AndroidOptions parse_options(int argc, char *const argv[])
 				argument.substr(data_gib_option.size()));
 			continue;
 		}
-		if (argument == root_option) {
+		if (argument == root_option || argument.starts_with(root_value_option)) {
 			if (options.root != uml::android::RootMode::off)
 				throw std::invalid_argument(
 					"--android-root may be specified only once");
-			options.root = uml::android::RootMode::magisk;
-			continue;
-		}
-		if (argument.starts_with(root_value_option)) {
-			if (options.root != uml::android::RootMode::off)
-				throw std::invalid_argument(
-					"--android-root may be specified only once");
-			const auto provider =
-				argument.substr(root_value_option.size());
+			const auto provider = argument == root_option
+				? std::string_view{"magisk"}
+				: argument.substr(root_value_option.size());
 			if (provider == "magisk")
 				options.root = uml::android::RootMode::magisk;
 			else if (provider == "kernelsu")
@@ -550,21 +544,21 @@ std::vector<std::string> boot_command_line(
 	/* Android init imports this as ro.boot.serialno and ro.serialno. */
 	if (serial)
 		forwarded.emplace_back(uml::android::serialArgument(*serial));
-	if (const auto ksu = uml::android::ksuArgument(boot.kind());
+	if (const auto ksu = uml::android::ksuArgument(boot.kind);
 	    !ksu.empty())
 		forwarded.emplace_back(ksu);
 	/* The safe start is the run's first boot alone: a restart boots without it,
 	 * and so does recovery. */
 	if (const auto safe = uml::android::safeModeArgument(
 		    safe_mode, boot_index,
-		    boot.mode == uml::android::BootMode::recovery);
+		    boot.kind == uml::android::RamdiskKind::recovery);
 	    !safe.empty()) {
 		forwarded.emplace_back(safe);
 		std::fputs("Android: the first boot starts in safe mode\n", stderr);
 	}
 	/* The screen's shape is every boot's, and a recovery boot's none. */
 	if (auto edges = uml::android::displayEdgesArgument(
-		    display_edges, boot.mode == uml::android::BootMode::recovery);
+		    display_edges, boot.kind == uml::android::RamdiskKind::recovery);
 	    !edges.empty()) {
 		forwarded.push_back(std::move(edges));
 		std::fputs("Android: told the screen's shape at this boot\n",
@@ -574,9 +568,9 @@ std::vector<std::string> boot_command_line(
 		stderr,
 			"Android rootfs %s, %s boot, system disk %s, data disk %s\n",
 			storage.release().c_str(),
-			boot.mode == uml::android::BootMode::recovery
+			boot.kind == uml::android::RamdiskKind::recovery
 				? "recovery"
-				: boot.kind() == uml::android::RamdiskKind::kernelsu
+				: boot.kind == uml::android::RamdiskKind::kernelsu
 					  ? "normal (kernelsu)"
 					  : boot.ramdiskFile.empty() ? "normal"
 								     : "normal (root)",
@@ -684,6 +678,7 @@ int main(int argc, char *argv[], char *envp[])
 			 * disk. */
 			uml::android::rejectStorageArguments(
 				std::span{options.forwarded}.subspan(1));
+			uml::android::requireRootImage(release, options.root);
 			/* The installation is locked from the data disk's preparation
 			 * to the identity's resolution, so that a start that creates
 			 * the disk and a start that finds it do not interleave, and
@@ -713,7 +708,7 @@ int main(int argc, char *argv[], char *envp[])
 				say_bootloader_consumed();
 			const auto boot =
 				storage.selectBoot(options.boot_mode, options.root);
-			normal_boot = boot.kind() != uml::android::RamdiskKind::recovery;
+			normal_boot = boot.kind != uml::android::RamdiskKind::recovery;
 			const auto host_arguments = options.forwarded;
 			options.forwarded =
 				boot_command_line(
@@ -728,7 +723,7 @@ int main(int argc, char *argv[], char *envp[])
 				 root = options.root, &normal_boot,
 				 display_edges = options.display_edges] {
 					const auto next = storage.selectRestartBoot(root);
-					normal_boot = next.boot.kind() != uml::android::RamdiskKind::recovery;
+					normal_boot = next.boot.kind != uml::android::RamdiskKind::recovery;
 					if (next.bootloaderConsumed)
 						say_bootloader_consumed();
 					/* A restart is never a safe start. */

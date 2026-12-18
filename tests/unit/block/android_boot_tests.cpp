@@ -713,20 +713,20 @@ void testStorageBoot(const Fixture &fixture, const fs::path &directory)
 
 	/* The data disk's bootloader message picks the ramdisk. */
 	const auto automatic = storage.selectBoot(android::BootMode::automatic);
-	require(automatic.mode == android::BootMode::normal);
+	require(automatic.kind == android::RamdiskKind::stock);
 	require(automatic.ramdisk.offset == initBoot.offset + pageSize);
 	require(automatic.ramdisk.size == normalRamdiskSize);
 	const auto forced = storage.selectBoot(android::BootMode::recovery);
-	require(forced.mode == android::BootMode::recovery);
+	require(forced.kind == android::RamdiskKind::recovery);
 	require(forced.ramdisk.offset == recovery.offset + pageSize);
 	require(forced.ramdisk.size == recoveryRamdiskSize);
-	require(storage.selectBoot(android::BootMode::normal).mode ==
-		android::BootMode::normal);
+	require(storage.selectBoot(android::BootMode::normal).kind ==
+		android::RamdiskKind::stock);
 	requestCommand(layout, data, "boot-recovery");
-	require(storage.selectBoot(android::BootMode::automatic).mode ==
-		android::BootMode::recovery);
-	require(storage.selectBoot(android::BootMode::normal).mode ==
-		android::BootMode::normal);
+	require(storage.selectBoot(android::BootMode::automatic).kind ==
+		android::RamdiskKind::recovery);
+	require(storage.selectBoot(android::BootMode::normal).kind ==
+		android::RamdiskKind::stock);
 	requestCommand(layout, data, "");
 	requireThrows([&] { (void)storage.selectBoot(static_cast<android::BootMode>(9)); });
 
@@ -854,14 +854,16 @@ void testRootBootImage(const Fixture &fixture, const fs::path &directory)
 	const auto system = (release / android::releaseSystemDisk).string();
 	const auto image = release / android::releaseRootBootImage;
 
+	android::requireRootImage(release, android::RootMode::off);
+	requireThrows([&] { android::requireRootImage(release, static_cast<android::RootMode>(7)); });
 	/* A release with no root image boots as before and refuses the option;
 	 * recovery is not asked for it. */
-	require(!storage.carriesRoot());
+	requireThrows([&] { android::requireRootImage(release, android::RootMode::magisk); });
 	require(storage.selectBoot(android::BootMode::normal).ramdiskFile.empty());
 	requireThrows([&] {
-		(void)storage.selectBoot(android::BootMode::normal, android::RootMode::on);
+		(void)storage.selectBoot(android::BootMode::normal, android::RootMode::magisk);
 	});
-	requireThrows([&] { (void)storage.selectRestartBoot(android::RootMode::on); });
+	requireThrows([&] { (void)storage.selectRestartBoot(android::RootMode::magisk); });
 	requireThrows([&] {
 		(void)storage.selectBoot(android::BootMode::normal,
 					 static_cast<android::RootMode>(7));
@@ -879,11 +881,10 @@ void testRootBootImage(const Fixture &fixture, const fs::path &directory)
 		require(std::fclose(file) == 0);
 	}
 	writeAt(image, pageSize, bytesOf("070701"));
-	require(storage.carriesRoot());
+	android::requireRootImage(release, android::RootMode::magisk);
 
-	const auto taken = storage.selectBoot(android::BootMode::normal, android::RootMode::on);
-	require(taken.mode == android::BootMode::normal);
-	require(taken.kind() == android::RamdiskKind::root);
+	const auto taken = storage.selectBoot(android::BootMode::normal, android::RootMode::magisk);
+	require(taken.kind == android::RamdiskKind::magisk);
 	require(taken.ramdiskFile == image);
 	require(taken.ramdisk.offset == pageSize);
 	require(taken.ramdisk.size == normalRamdiskSize);
@@ -897,32 +898,32 @@ void testRootBootImage(const Fixture &fixture, const fs::path &directory)
 		"rootfstype=ramfs"}));
 	/* Automatic mode and a restart take it too; without the option the
 	 * system disk's own ramdisk is still the one. */
-	require(storage.selectBoot(android::BootMode::automatic, android::RootMode::on)
+	require(storage.selectBoot(android::BootMode::automatic, android::RootMode::magisk)
 			.ramdiskFile == image);
-	require(storage.selectRestartBoot(android::RootMode::on).boot.ramdiskFile == image);
+	require(storage.selectRestartBoot(android::RootMode::magisk).boot.ramdiskFile == image);
 	const auto stock = storage.selectBoot(android::BootMode::normal);
-	require(stock.kind() == android::RamdiskKind::stock);
+	require(stock.kind == android::RamdiskKind::stock);
 	require(stock.ramdiskFile.empty());
 	require(stock.ramdisk.offset == initBoot.offset + pageSize);
 	require(storage.kernelArguments(stock)[2] == "initrd=" + system);
 	require(storage.selectRestartBoot().boot.ramdiskFile.empty());
 
 	/* Recovery never takes it, and does not read it. */
-	const auto recovery = storage.selectBoot(android::BootMode::recovery, android::RootMode::on);
-	require(recovery.kind() == android::RamdiskKind::recovery);
+	const auto recovery = storage.selectBoot(android::BootMode::recovery, android::RootMode::magisk);
+	require(recovery.kind == android::RamdiskKind::recovery);
 	require(recovery.ramdiskFile.empty());
 	require(recovery.ramdisk.offset == layout.systemPartition("recovery").offset + pageSize);
 	requestCommand(layout, data, "boot-recovery");
-	require(storage.selectRestartBoot(android::RootMode::on).boot.ramdiskFile.empty());
+	require(storage.selectRestartBoot(android::RootMode::magisk).boot.ramdiskFile.empty());
 	/* An automatic restart into recovery boots recovery's ramdisk, not the
 	 * root image the run asked for: the boot is recovery's. */
-	require(storage.selectRestartBoot(android::RootMode::on).boot.kind() ==
+	require(storage.selectRestartBoot(android::RootMode::magisk).boot.kind ==
 		android::RamdiskKind::recovery);
 	requestCommand(layout, data, "");
 
 	const auto refuse = [&] {
 		requireThrows([&] {
-			(void)storage.selectBoot(android::BootMode::normal, android::RootMode::on);
+			(void)storage.selectBoot(android::BootMode::normal, android::RootMode::magisk);
 		});
 		/* The stock boot never reads the root image. */
 		require(storage.selectBoot(android::BootMode::normal).ramdiskFile.empty());
@@ -932,11 +933,11 @@ void testRootBootImage(const Fixture &fixture, const fs::path &directory)
 	fs::rename(image, original);
 	refuse();
 	fs::create_symlink(original, image);
-	require(!storage.carriesRoot());
+	requireThrows([&] { android::requireRootImage(release, android::RootMode::magisk); });
 	refuse();
 	fs::remove(image);
 	fs::create_directory(image);
-	require(!storage.carriesRoot());
+	requireThrows([&] { android::requireRootImage(release, android::RootMode::magisk); });
 	refuse();
 	fs::remove(image);
 	/* A pipe with no writer is refused too, and opening it does not wait for
@@ -944,7 +945,7 @@ void testRootBootImage(const Fixture &fixture, const fs::path &directory)
 	require(mkfifo(image.c_str(), 0600) == 0);
 	requireReturns(std::chrono::seconds(10),
 		"opening a pipe at the root image's name did not return", [&] {
-			require(!storage.carriesRoot());
+			requireThrows([&] { android::requireRootImage(release, android::RootMode::magisk); });
 			refuse();
 		});
 	fs::remove(image);
@@ -954,7 +955,7 @@ void testRootBootImage(const Fixture &fixture, const fs::path &directory)
 	const auto elsewhere = release / "elsewhere";
 	fs::rename(release / "root", elsewhere);
 	fs::create_directory_symlink(elsewhere, release / "root");
-	require(!storage.carriesRoot());
+	requireThrows([&] { android::requireRootImage(release, android::RootMode::magisk); });
 	refuse();
 	fs::remove(release / "root");
 	{
@@ -962,11 +963,11 @@ void testRootBootImage(const Fixture &fixture, const fs::path &directory)
 		require(file != nullptr);
 		require(std::fclose(file) == 0);
 	}
-	require(!storage.carriesRoot());
+	requireThrows([&] { android::requireRootImage(release, android::RootMode::magisk); });
 	refuse();
 	fs::remove(release / "root");
 	fs::rename(elsewhere, release / "root");
-	require(storage.carriesRoot());
+	android::requireRootImage(release, android::RootMode::magisk);
 
 	/* The header: magic, kernel size, header size, version, reserved words
 	 * and the signature size, as the release's own partitions are checked. */
@@ -1003,7 +1004,7 @@ void testRootBootImage(const Fixture &fixture, const fs::path &directory)
 				 "\x28\xb5\x2f\xfd"sv, "070702"sv}) {
 		fs::copy_file(image, original, fs::copy_options::overwrite_existing);
 		writeAt(image, pageSize, bytesOf(magic));
-		(void)storage.selectBoot(android::BootMode::normal, android::RootMode::on);
+		(void)storage.selectBoot(android::BootMode::normal, android::RootMode::magisk);
 		fs::rename(original, image);
 	}
 	/* A file with no ramdisk page. */
@@ -1016,26 +1017,26 @@ void testRootBootImage(const Fixture &fixture, const fs::path &directory)
 	 * is the most taken. */
 	fs::copy_file(image, original, fs::copy_options::overwrite_existing);
 	fs::resize_file(image, 256U * mebibyte);
-	(void)storage.selectBoot(android::BootMode::normal, android::RootMode::on);
+	(void)storage.selectBoot(android::BootMode::normal, android::RootMode::magisk);
 	fs::resize_file(image, 256U * mebibyte + 1U);
 	refuse();
 	fs::rename(original, image);
-	(void)storage.selectBoot(android::BootMode::normal, android::RootMode::on);
+	(void)storage.selectBoot(android::BootMode::normal, android::RootMode::magisk);
 
 	/* A damaged data disk stops a rooted boot as it stops any other. */
 	flipByte(data, sectorSize + 20U);
 	requireThrows([&] {
-		(void)storage.selectBoot(android::BootMode::normal, android::RootMode::on);
+		(void)storage.selectBoot(android::BootMode::normal, android::RootMode::magisk);
 	});
 	flipByte(data, sectorSize + 20U);
 
 	/* Companion KernelSU image under ksu/init_boot-ksu.img. */
-	require(!storage.carriesKernelSU());
+	requireThrows([&] { android::requireRootImage(release, android::RootMode::kernelsu); });
 	requireThrows([&] {
 		(void)storage.selectBoot(android::BootMode::normal, android::RootMode::kernelsu);
 	});
 	require(android::ksuArgument(android::RamdiskKind::stock).empty());
-	require(android::ksuArgument(android::RamdiskKind::root).empty());
+	require(android::ksuArgument(android::RamdiskKind::magisk).empty());
 	require(android::ksuArgument(android::RamdiskKind::recovery).empty());
 	require(android::ksuArgument(android::RamdiskKind::kernelsu) ==
 		"androidboot.kernarium.ksu=1");
@@ -1043,14 +1044,14 @@ void testRootBootImage(const Fixture &fixture, const fs::path &directory)
 	const auto ksuImage = release / android::releaseKsuBootImage;
 	fs::create_directory(release / "ksu");
 	fs::copy_file(image, ksuImage);
-	require(storage.carriesKernelSU());
+	android::requireRootImage(release, android::RootMode::kernelsu);
 	const auto ksuBoot =
 		storage.selectBoot(android::BootMode::normal, android::RootMode::kernelsu);
-	require(ksuBoot.kind() == android::RamdiskKind::kernelsu);
+	require(ksuBoot.kind == android::RamdiskKind::kernelsu);
 	require(ksuBoot.ramdiskFile == ksuImage);
 	require(storage.selectBoot(android::BootMode::recovery, android::RootMode::kernelsu)
-			.kind() == android::RamdiskKind::recovery);
-	require(storage.selectRestartBoot(android::RootMode::kernelsu).boot.kind() ==
+			.kind == android::RamdiskKind::recovery);
+	require(storage.selectRestartBoot(android::RootMode::kernelsu).boot.kind ==
 		android::RamdiskKind::kernelsu);
 
 	fs::remove_all(release);
@@ -1069,10 +1070,10 @@ void testRestartSelectsAutomaticMode(const Fixture &fixture, const fs::path &dir
 	const auto recovery = layout.systemPartition("recovery").offset + pageSize;
 
 	/* A first boot forced into recovery does not make the restart one. */
-	require(storage.selectBoot(android::BootMode::recovery).mode ==
-		android::BootMode::recovery);
+	require(storage.selectBoot(android::BootMode::recovery).kind ==
+		android::RamdiskKind::recovery);
 	auto restarted = storage.selectRestartBoot();
-	require(restarted.boot.mode == android::BootMode::normal);
+	require(restarted.boot.kind == android::RamdiskKind::stock);
 	require(restarted.boot.ramdisk.offset == initBoot);
 	require(restarted.boot.ramdisk.size == normalRamdiskSize);
 	require(!restarted.bootloaderConsumed);
@@ -1081,30 +1082,30 @@ void testRestartSelectsAutomaticMode(const Fixture &fixture, const fs::path &dir
 	 * request stays for recovery to clear. */
 	requestCommand(layout, disk, "boot-recovery");
 	restarted = storage.selectRestartBoot();
-	require(restarted.boot.mode == android::BootMode::recovery);
+	require(restarted.boot.kind == android::RamdiskKind::recovery);
 	require(restarted.boot.ramdisk.offset == recovery);
 	require(restarted.boot.ramdisk.size == recoveryRamdiskSize);
 	require(!restarted.bootloaderConsumed);
 	require(miscCommand(layout, disk) == "boot-recovery");
 
 	/* The same request read by an automatic selection of its own. */
-	require(storage.selectBoot(android::BootMode::automatic).mode ==
-		android::BootMode::recovery);
+	require(storage.selectBoot(android::BootMode::automatic).kind ==
+		android::RamdiskKind::recovery);
 
 	/* Recovery's own reboot cleared the request: the next boot is normal. */
 	requestCommand(layout, disk, "");
-	require(storage.selectRestartBoot().boot.mode == android::BootMode::normal);
+	require(storage.selectRestartBoot().boot.kind == android::RamdiskKind::stock);
 
 	/* `reboot bootloader`: consumed, a normal boot, and a later request for
 	 * recovery works, as it did not while the request stayed. */
 	requestCommand(layout, disk, "bootonce-bootloader");
 	restarted = storage.selectRestartBoot();
 	require(restarted.bootloaderConsumed);
-	require(restarted.boot.mode == android::BootMode::normal);
+	require(restarted.boot.kind == android::RamdiskKind::stock);
 	require(restarted.boot.ramdisk.offset == initBoot);
 	require(miscCommand(layout, disk).empty());
 	requestCommand(layout, disk, "boot-recovery");
-	require(storage.selectRestartBoot().boot.mode == android::BootMode::recovery);
+	require(storage.selectRestartBoot().boot.kind == android::RamdiskKind::recovery);
 
 	/* A disk that is not the data layout stops the restart. */
 	fs::resize_file(disk, 5U * gibibyte);

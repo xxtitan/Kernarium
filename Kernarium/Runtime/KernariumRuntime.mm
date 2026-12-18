@@ -1919,7 +1919,7 @@ public:
     void setRunAttemptActive(bool active) override
     {
         setForwardBootEligible(
-            active && androidBoot_.kind() != uml::android::RamdiskKind::recovery);
+            active && androidBoot_.kind != uml::android::RamdiskKind::recovery);
     }
 #endif
 
@@ -2357,7 +2357,7 @@ private:
             request_.hostFeatures,
             cameras_.layout,
             request_.identity.serial);
-        if (const auto ksu = uml::android::ksuArgument(androidBoot_.kind());
+        if (const auto ksu = uml::android::ksuArgument(androidBoot_.kind);
             !ksu.empty()) {
             arguments.emplace_back(ksu);
         }
@@ -2367,7 +2367,7 @@ private:
         if (const auto safe = uml::android::safeModeArgument(
                 request_.androidSafeMode,
                 bootIndex.load(std::memory_order_acquire),
-                androidBoot_.kind() == uml::android::RamdiskKind::recovery);
+                androidBoot_.kind == uml::android::RamdiskKind::recovery);
             !safe.empty()) {
             arguments.emplace_back(safe);
             std::fputs(
@@ -2378,7 +2378,7 @@ private:
          * request's value, every restart the one the application holds then,
          * and a recovery boot carries none. */
         if (auto edges = androidDisplayEdges().argument(
-                androidBoot_.kind() == uml::android::RamdiskKind::recovery,
+                androidBoot_.kind == uml::android::RamdiskKind::recovery,
                 bootIndex.load(std::memory_order_acquire) == 0);
             !edges.empty()) {
             arguments.push_back(std::move(edges));
@@ -2460,8 +2460,8 @@ private:
     static uml::runtime::BootRamdisk bootRamdisk(
         const uml::android::BootSelection& boot) noexcept
     {
-        switch (boot.kind()) {
-        case uml::android::RamdiskKind::root:
+        switch (boot.kind) {
+        case uml::android::RamdiskKind::magisk:
             return uml::runtime::BootRamdisk::root;
         case uml::android::RamdiskKind::kernelsu:
             return uml::runtime::BootRamdisk::kernelsu;
@@ -2841,6 +2841,9 @@ int runtimeRun(
         try {
             const std::filesystem::path release = boot->android_release_path;
             const std::filesystem::path dataDisk = boot->android_data_disk_path;
+            request.androidRoot = kernarium::androidroot::rootMode(*boot);
+            request.androidSafeMode = kernarium::androidroot::safeMode(*boot);
+            uml::android::requireRootImage(release, request.androidRoot);
             /* Locked from the data disk's preparation to the identity's
              * resolution: a start that creates the disk and a start that
              * finds it are not interleaved. The identity comes from the file
@@ -2897,43 +2900,6 @@ int runtimeRun(
                     "start uses values it will not keep");
             request.identity = kernarium::identity::guestIdentity(resolved);
             request.androidStorage.emplace(release, dataDisk);
-            /* The root ramdisk is the release's own file; a release that has
-             * none cannot be asked for root. */
-            request.androidRoot = kernarium::androidroot::rootMode(*boot);
-            request.androidSafeMode = kernarium::androidroot::safeMode(*boot);
-            switch (request.androidRoot) {
-            case uml::android::RootMode::off:
-                break;
-            case uml::android::RootMode::magisk:
-                if (!request.androidStorage->carriesRoot()) {
-                    std::fputs(
-                        "Kernarium: this Android release carries no root "
-                        "boot image\n",
-                        stderr);
-                    return -UML_EMULATOR_INVALID_ARGUMENT;
-                }
-                std::fputs(
-                    "Kernarium: Android boots the release's root ramdisk\n",
-                    stderr);
-                break;
-            case uml::android::RootMode::kernelsu:
-                if (!request.androidStorage->carriesKernelSU()) {
-                    std::fputs(
-                        "Kernarium: this Android release carries no KernelSU "
-                        "boot image\n",
-                        stderr);
-                    return -UML_EMULATOR_INVALID_ARGUMENT;
-                }
-                std::fputs(
-                    "Kernarium: Android boots the release's KernelSU ramdisk\n",
-                    stderr);
-                break;
-            default:
-                std::fputs(
-                    "Kernarium: unknown Android root mode\n",
-                    stderr);
-                return -UML_EMULATOR_INVALID_ARGUMENT;
-            }
         } catch (const std::exception& error) {
             std::fprintf(
                 stderr, "Kernarium: cannot prepare the Android disks: %s\n",

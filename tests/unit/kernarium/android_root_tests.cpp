@@ -57,7 +57,7 @@ void aRequestThatEndsBeforeTheWordNeverStatesIt()
     require(rootMode(boot) == RootMode::off);
     boot.struct_size = static_cast<std::uint32_t>(
         bootSizeBeforeRoot + sizeof(boot.android_root));
-    require(rootMode(boot) == RootMode::on);
+    require(rootMode(boot) == RootMode::magisk);
 }
 
 void theWordIsFollowedByTheSafeWordAndTheApiIsTheOneThatAddedIt()
@@ -69,7 +69,7 @@ void theWordIsFollowedByTheSafeWordAndTheApiIsTheOneThatAddedIt()
             sizeof(kernarium_runtime_boot));
     require(bootSizeBeforeSafeMode ==
             bootSizeBeforeRoot + sizeof(std::uint32_t));
-    require(KERNARIUM_RUNTIME_API_VERSION >= 58U);
+    require(KERNARIUM_RUNTIME_API_VERSION >= 66U);
 }
 
 /* A request of the current layout that states `safe`. */

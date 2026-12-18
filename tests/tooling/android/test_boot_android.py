@@ -903,6 +903,33 @@ class BootAndroidTests(unittest.TestCase):
             popen.assert_not_called()
             self.assertEqual((instance / "instance.json").read_bytes(), before)
 
+    def test_a_missing_or_linked_root_image_refuses_before_reset(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="android-launcher-") as temporary:
+            root = Path(temporary)
+            release = self.installed_release(root / "releases")
+            instance = root / "instance"
+            self.run_main(root, release, instance)
+            data = instance / "data.img"
+            data.write_bytes(b"guest data")
+            before = (instance / "instance.json").read_bytes()
+            for provider, name in (
+                ("magisk", "root/init_boot-magisk.img"),
+                ("kernelsu", "ksu/init_boot-ksu.img"),
+            ):
+                image = release / name
+                for linked in (False, True):
+                    with self.subTest(provider=provider, linked=linked):
+                        if linked:
+                            image.parent.mkdir()
+                            image.symlink_to(release / "guest/system.img")
+                        result, _, popen = self.run_main(
+                            root, release, instance, ["--root", provider, "--reset"]
+                        )
+                        self.assertEqual(result, 1)
+                        popen.assert_not_called()
+                        self.assertEqual(data.read_bytes(), b"guest data")
+                        self.assertEqual((instance / "instance.json").read_bytes(), before)
+
     def test_dry_run_changes_nothing(self) -> None:
         with tempfile.TemporaryDirectory(prefix="android-launcher-") as temporary:
             root = Path(temporary)

@@ -5,11 +5,12 @@
 #include "block/android_boot.hpp"
 
 #include <cstddef>
+#include <cstdint>
 
 namespace kernarium::androidroot {
 
 /* Which root provider an Android launch selects (runtime API 46; explicit
- * provider values in API 58): 0 boots the release's own ramdisk, 1 selects
+ * provider values in API 66): 0 boots the release's own ramdisk, 1 selects
  * Magisk (`root/init_boot-magisk.img`), and 2 selects KernelSU
  * (`ksu/init_boot-ksu.img`). Any other value is preserved so the caller can
  * reject it as an invalid argument. */
@@ -23,16 +24,11 @@ inline constexpr std::size_t bootSizeBeforeRoot =
 {
     if (boot.struct_size < bootSizeBeforeRoot + sizeof(boot.android_root))
         return uml::android::RootMode::off;
-    switch (boot.android_root) {
-    case KERNARIUM_RUNTIME_ANDROID_ROOT_OFF:
-        return uml::android::RootMode::off;
-    case KERNARIUM_RUNTIME_ANDROID_ROOT_MAGISK:
-        return uml::android::RootMode::magisk;
-    case KERNARIUM_RUNTIME_ANDROID_ROOT_KERNELSU:
-        return uml::android::RootMode::kernelsu;
-    default:
-        return static_cast<uml::android::RootMode>(boot.android_root);
-    }
+    using uml::android::RootMode;
+    static_assert(static_cast<std::uint32_t>(RootMode::off) == KERNARIUM_RUNTIME_ANDROID_ROOT_OFF);
+    static_assert(static_cast<std::uint32_t>(RootMode::magisk) == KERNARIUM_RUNTIME_ANDROID_ROOT_MAGISK);
+    static_assert(static_cast<std::uint32_t>(RootMode::kernelsu) == KERNARIUM_RUNTIME_ANDROID_ROOT_KERNELSU);
+    return static_cast<RootMode>(boot.android_root);
 }
 
 /* Whether an Android launch asks for the safe start (runtime API 47): the

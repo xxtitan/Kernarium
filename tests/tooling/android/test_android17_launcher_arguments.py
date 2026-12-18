@@ -151,18 +151,13 @@ class LauncherArgumentTests(unittest.TestCase):
             with self.subTest(argument):
                 self.assertEqual(launcher(argument).returncode, 0, launcher(argument).stdout)
 
-    def test_the_root_option_is_a_bare_flag_given_once(self) -> None:
-        self.assertEqual(
-            launcher("--android-root").returncode, 0, launcher("--android-root").stdout
-        )
-        self.assertEqual(
-            launcher("--android-root=kernelsu").returncode,
-            0,
-            launcher("--android-root=kernelsu").stdout,
-        )
-        result = launcher("--android-root", "--android-root")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("only once", result.stdout)
+    def test_the_root_option_selects_one_provider(self) -> None:
+        for option in ("--android-root", "--android-root=magisk", "--android-root=kernelsu"):
+            result = launcher(option)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            result = launcher(option, "--android-root")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("only once", result.stdout)
         bad = launcher("--android-root=unknown")
         self.assertNotEqual(bad.returncode, 0)
         self.assertIn("magisk or kernelsu", bad.stdout)

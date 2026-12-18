@@ -34,41 +34,25 @@ struct FileRange {
  * ramdisk. */
 enum class RootMode : std::uint32_t {
 	off = 0,
-	on = 1,
-	magisk = on,
+	magisk = 1,
 	kernelsu = 2,
 };
 
 /* Which of the release's ramdisks a selection boots. */
 enum class RamdiskKind : std::uint32_t {
 	stock = 0,
-	root = 1,
-	magisk = root,
+	magisk = 1,
 	recovery = 2,
 	kernelsu = 3,
 };
 
 struct BootSelection {
-	BootMode mode;
+	RamdiskKind kind;
 	FileRange ramdisk;
 	/* The boot image the ramdisk lies in, when it is not the system disk's
 	 * partition: the release's root or KernelSU image. Empty for the system
 	 * disk. */
 	std::filesystem::path ramdiskFile;
-
-	/* What the boot that this selection starts runs: recovery's own
-	 * ramdisk, the Magisk or KernelSU image's, or the system disk's
-	 * `init_boot`. */
-	[[nodiscard]] RamdiskKind kind() const noexcept
-	{
-		if (mode == BootMode::recovery)
-			return RamdiskKind::recovery;
-		if (ramdiskFile.empty())
-			return RamdiskKind::stock;
-		return ramdiskFile.filename() == "init_boot-ksu.img"
-			       ? RamdiskKind::kernelsu
-			       : RamdiskKind::root;
-	}
 };
 
 struct RestartBoot {
@@ -84,13 +68,15 @@ inline constexpr std::string_view releaseSystemDisk{"guest/system.img"};
 inline constexpr std::string_view releaseLayout{"guest/partition-layout.json"};
 inline constexpr std::string_view releaseCommandLine{"boot/kernel-command-line.txt"};
 /* The release's own `init_boot` with Magisk patched in (a kernel-less boot
- * image v4 like the partition), present only in a release that carries root.
- * It is the one file the host takes a ramdisk from besides the system disk;
- * no path of the caller's ever names one. */
+ * image v4 like the partition), present only in a release that carries root. */
 inline constexpr std::string_view releaseRootBootImage{"root/init_boot-magisk.img"};
 /* The companion KernelSU `init_boot` image (`ksu/init_boot-ksu.img`), staged
  * from a verified KernelSU companion artifact. */
 inline constexpr std::string_view releaseKsuBootImage{"ksu/init_boot-ksu.img"};
+
+/* Refuse an unknown or absent provider before preparing the writable disk.
+ * Each actual boot reopens its image, including after a guest restart. */
+void requireRootImage(const std::filesystem::path &release, RootMode root);
 
 /* The only block devices an Android guest has: the release's system disk as
  * `ubd0r` and the instance's own data disk as `ubd1`, whose platform devices
@@ -127,27 +113,18 @@ public:
 	/* Checks both disks and that they are different files. */
 	void validate() const;
 
-	/* Whether the release carries the root ramdisk (releaseRootBootImage). It
-	 * says nothing of the image's content: selectBoot validates that. */
-	bool carriesRoot() const noexcept;
-
-	/* Whether the release carries the KernelSU ramdisk (releaseKsuBootImage).
-	 * It says nothing of the image's content: selectBoot validates that. */
-	bool carriesKernelSU() const noexcept;
-
 	/* The ramdisk of the boot the guest should make. In automatic mode the
 	 * data disk's bootloader message decides between recovery and a normal
 	 * boot.
 	 *
-	 * RootMode::on takes the normal boot's ramdisk from the release's root
+	 * A root provider takes the normal boot's ramdisk from its companion
 	 * image in place of the system disk's `init_boot`, on this boot and, by
 	 * the same argument to selectRestartBoot, on every restart. Only the
 	 * ramdisk is read: the image's kernel and command line are never used, and
 	 * recovery keeps the release's own ramdisk whatever the mode. The image
 	 * must be a regular file of at most 256 MiB, with the header of the
 	 * release's own `init_boot` form and a ramdisk in a format the kernel
-	 * unpacks; a release without one, and anything malformed, throw
-	 * std::invalid_argument. */
+	 * unpacks. File errors propagate to the launcher. */
 	BootSelection selectBoot(BootMode requestedMode,
 				 RootMode root = RootMode::off) const;
 

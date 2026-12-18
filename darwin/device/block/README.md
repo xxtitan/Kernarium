@@ -134,5 +134,5 @@ KernelSU normal boots also carry `androidboot.kernarium.ksu=1`. `root/` and
 without following a link and checked on the descriptor it was opened on. Each is
 at most 256 MiB with the same kernel-less v4 header as the partition and a
 ramdisk in a format the kernel unpacks, and its kernel and command line are
-never read. Recovery keeps the release's own ramdisk, and a release without the
-requested file refuses the request.
+never read. Recovery keeps the release's own ramdisk. Both launchers check
+that the requested image is a regular file before preparing the data disk.

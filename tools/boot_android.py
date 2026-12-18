@@ -57,6 +57,7 @@ DEFAULT_DISPLAY_WIDTH = 720
 DEFAULT_DISPLAY_HEIGHT = 1280
 DEFAULT_VNC_PORT = 5900
 DEFAULT_INSTANCE = INSTANCES_ROOT / "android-17"
+ROOT_IMAGES = {"magisk": "root/init_boot-magisk.img", "kernelsu": "ksu/init_boot-ksu.img"}
 # The signals that ask the emulator to stop, each with its grace period,
 # before it is killed.
 GUEST_STOP_STAGES = ((signal.SIGINT, 10), (signal.SIGTERM, 5))
@@ -385,7 +386,7 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespac
         "--root",
         nargs="?",
         const="magisk",
-        choices=("magisk", "kernelsu"),
+        choices=ROOT_IMAGES,
         help=(
             "boot the release's Magisk or KernelSU ramdisk in place of its own "
             "(bare --root selects magisk; recovery keeps its own)"
@@ -779,6 +780,12 @@ def main(arguments: Sequence[str] | None = None) -> int:
         data_disk = instance / android_instance.DATA_DISK
         capacity = data_capacity(options, identity)
         decision = plan_start(options, identity, instance)
+        # A reset or update can replace data before the native launcher runs.
+        # Reject a missing companion here, as well as at native boot selection.
+        if options.root:
+            image = release / ROOT_IMAGES[options.root]
+            if image.parent.is_symlink() or image.is_symlink() or not image.is_file():
+                raise LauncherError(f"the release has no regular {options.root} boot image: {image}")
         adb = resolve_executable(options.adb, sdk_fallback=True)
         commands: list[list[str]] = []
         if options.build:
@@ -800,12 +807,12 @@ def main(arguments: Sequence[str] | None = None) -> int:
         for command in commands:
             subprocess.run(command, cwd=REPO_ROOT, check=True)
         emulator = resolve_executable(options.emulator)
+        ensure_loopback_port_available(options.adb_port)
         try:
             android_instance.apply(instance, identity, decision)
         except android_instance.InstanceError as error:
             raise LauncherError(str(error)) from error
         guest_command = emulator_command(options, release, data_disk, emulator, capacity)
-        ensure_loopback_port_available(options.adb_port)
         disconnect_adb(adb, serial)
         print(f"Booting accepted Android release {release.name}.", file=sys.stderr)
         print(f"Instance {instance}: {decision.action}.", file=sys.stderr)
