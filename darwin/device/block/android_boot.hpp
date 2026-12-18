@@ -182,7 +182,8 @@ void validateUbdPath(const std::filesystem::path &path, std::string_view label);
 /* Whether a whitespace-separated word of `text`, quotes removed, starts with
  * `prefix`, or is that key with no value when `prefix` ends in `=` (Android's
  * init reads a bare key as an empty property, and the first word of a key
- * wins). A launcher argument that carries a word of the arguments it sets
+ * wins). Safe mode also reserves the kernel's hyphenated spelling.
+ * A launcher argument that carries a word of the arguments it sets
  * itself must be refused whole, the compound `quiet androidboot.serialno=x`
  * included, because UML joins its arguments with spaces. */
 [[nodiscard]] bool carriesPrefix(std::string_view text,

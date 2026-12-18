@@ -1250,12 +1250,16 @@ void testSafeModeArgument(const fs::path &directory)
 	const std::string devices = " androidboot.boot_devices=uml-blkdev.0,uml-blkdev.1\n";
 	for (const char *bad : {"androidboot.kernarium.safe_mode=1",
 				"androidboot.kernarium.safe_mode=0",
+				"androidboot.kernarium.safe-mode=1",
+				"androidboot.kernarium.safe-mode",
 				"\"androidboot.kernarium.safe_mode=1\""}) {
 		writeText(path, std::string{"quiet "} + bad + devices);
 		requireThrows([&] {
 			(void)android::readKernelCommandLine(path, launcherPrefixes);
 		});
 	}
+	require(!android::carriesPrefix("androidboot.kernarium.safe-mode-extra=1",
+				       android::safeModePrefix));
 	writeText(path, "quiet androidboot.hardware=kernarium" + devices);
 	require(android::readKernelCommandLine(path, launcherPrefixes) ==
 		std::vector<std::string>{"quiet", "androidboot.hardware=kernarium",

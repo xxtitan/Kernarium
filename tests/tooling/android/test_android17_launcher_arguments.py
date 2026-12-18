@@ -83,6 +83,8 @@ class LauncherArgumentTests(unittest.TestCase):
             ("quiet androidboot.lcd_density=240", "density"),
             ("a androidboot.kernarium.adb_auth=1", "ADB authorization"),
             ("androidboot.kernarium.safe_mode=1", "safe start"),
+            ("androidboot.kernarium.safe-mode=1", "safe start"),
+            ('"androidboot.kernarium.safe-mode"', "safe start"),
             ("androidboot.kernarium.ksu=1", "KernelSU"),
             ("androidboot.kernarium.ksu", "KernelSU"),
             ("quiet\randroidboot.kernarium.ksu=1", "KernelSU"),

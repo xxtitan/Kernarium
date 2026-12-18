@@ -381,6 +381,11 @@ static bool namesPrefix(std::string_view word, std::string_view prefix)
 {
 	if (word.starts_with(prefix))
 		return true;
+	/* KernelSU reads this key through early_param(), whose parameq()
+	 * treats '-' and '_' alike. Android init only sees the literal key. */
+	if (prefix == safeModePrefix &&
+	    word.substr(0, word.find('=')) == "androidboot.kernarium.safe-mode")
+		return true;
 	return prefix.ends_with('=') &&
 	       word == prefix.substr(0, prefix.size() - 1);
 }
