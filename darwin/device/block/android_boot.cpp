@@ -341,21 +341,6 @@ std::span<const std::string_view> storageArgumentPrefixes() noexcept
 	return storagePrefixes;
 }
 
-void rejectStorageArguments(std::span<const std::string> arguments)
-{
-	for (std::string_view text : arguments) {
-		while (const auto word = nextWord(text)) {
-			const auto argument = withoutQuotes(*word);
-			rejectInitSeparator(argument);
-			if (startsWithAny(argument, storagePrefixes) ||
-			    argument.starts_with(bootDevicesPrefix))
-				throw std::invalid_argument(
-					"the Android launcher attaches the guest's disks itself; "
-					"the kernel argument is refused: " + argument);
-		}
-	}
-}
-
 void validateUbdPath(const std::filesystem::path &path, std::string_view label)
 {
 	if (!::uml::block::usable_ubd_path(path.native()))
@@ -388,6 +373,26 @@ static bool namesPrefix(std::string_view word, std::string_view prefix)
 		return true;
 	return prefix.ends_with('=') &&
 	       word == prefix.substr(0, prefix.size() - 1);
+}
+
+void rejectStorageArguments(std::span<const std::string> arguments)
+{
+	for (std::string_view text : arguments) {
+		/* An open quote would consume the disk arguments appended by
+		 * the launcher. A quoted value within the argument is fine. */
+		if (std::ranges::count(text, '"') % 2 != 0)
+			throw std::invalid_argument(
+				"an Android launcher argument has an unclosed double quote");
+		while (const auto word = nextWord(text)) {
+			const auto argument = withoutQuotes(*word);
+			rejectInitSeparator(argument);
+			if (startsWithAny(argument, storagePrefixes) ||
+			    namesPrefix(argument, bootDevicesPrefix))
+				throw std::invalid_argument(
+					"the Android launcher attaches the guest's disks itself; "
+					"the kernel argument is refused: " + argument);
+		}
+	}
 }
 
 bool carriesPrefix(std::string_view text, std::string_view prefix)
@@ -480,7 +485,7 @@ std::vector<std::string> readKernelCommandLine(
 				"the release kernel command line sets " +
 				argument +
 				", which names a block device or ramdisk the launcher fixes");
-		if (argument.starts_with(bootDevicesPrefix)) {
+		if (namesPrefix(argument, bootDevicesPrefix)) {
 			if (argument != bootDevicesArgument || bootDevices)
 				throw std::invalid_argument(
 					"the release kernel command line must name exactly " +

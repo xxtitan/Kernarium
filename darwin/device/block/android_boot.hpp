@@ -162,7 +162,8 @@ private:
 std::span<const std::string_view> storageArgumentPrefixes() noexcept;
 
 /* Throws std::invalid_argument for a kernel argument of `arguments` that
- * names a block device or a ramdisk, or ends kernel option parsing. */
+ * names a block device or a ramdisk, leaves a double quote open, or ends
+ * kernel option parsing. */
 void rejectStorageArguments(std::span<const std::string> arguments);
 
 /* The name of a release's two UBD platform devices as first-stage init takes

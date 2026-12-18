@@ -109,8 +109,10 @@ partitions by name across any attached Android GPT disk, the library refuses:
 
 - host or release kernel arguments naming block devices or ramdisks (`ubd*`,
   `initrd*`, `root=`, `rootfstype=`);
-- a standalone `--`, which would send the launcher's remaining options to init;
-- a release command line lacking exact
+- a standalone `--` or an unclosed double quote in an argument, which
+  would change how the following options are read;
+- a host argument setting `androidboot.boot_devices`, even as a bare key;
+- a release command line without exactly one boot-device key set to
   `androidboot.boot_devices=uml-blkdev.0,uml-blkdev.1`;
 - a system disk or data disk that does not match the layout, or an unusable UBD
   path.

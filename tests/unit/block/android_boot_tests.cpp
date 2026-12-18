@@ -1125,13 +1125,16 @@ void testStorageIsExact(const Fixture &fixture, const fs::path &directory)
 				     "initrd=/tmp/other.img", "initrd_offset=0",
 				     "root=/dev/ubda", "rootfstype=erofs",
 				     "quiet\rinitrd=/tmp/other.img", "quiet \"--\"",
+				     "name=\"unfinished", "quiet androidboot.boot_devices",
+				     "\"androidboot.boot_devices\"",
 				     "androidboot.boot_devices=uml-blkdev.0,uml-blkdev.2"})
 		requireThrows([&] {
 			const std::vector<std::string> arguments{"mem=4G", argument};
 			android::rejectStorageArguments(arguments);
 		});
 	android::rejectStorageArguments(std::vector<std::string>{
-		"mem=4G", "ncpus=10", "console=ttyS0", "androidboot.hardware=kernarium"});
+		"mem=4G", "ncpus=10", "console=ttyS0", "androidboot.hardware=kernarium",
+		"name=\"two words\"", "androidboot.boot_devices_extra=1"});
 	android::rejectStorageArguments({});
 
 	/* The release's own command line may not attach a disk either, and must
@@ -1152,6 +1155,7 @@ void testStorageIsExact(const Fixture &fixture, const fs::path &directory)
 	for (const std::string &bad : std::vector<std::string>{
 	      good + "--\n", good + "quiet\randroidboot.kernarium.ksu=1\n",
 	      good + "\"quiet\fignored\"\n", good + "quiet\vandroidboot.kernarium.ksu\n",
+	      "androidboot.boot_devices " + good, good + "\"androidboot.boot_devices\"\n",
 	      "quiet\n",
 	      "quiet androidboot.boot_devices=uml-blkdev.0\n",
 	      "quiet androidboot.boot_devices=uml-blkdev.0,uml-blkdev.1,uml-blkdev.2\n",
