@@ -560,13 +560,13 @@ def apply(
 
     Every step leaves the instance in a state `decide` handles: the snapshot
     exists before instance.json records it, and instance.json is replaced
-    atomically. What deletes or replaces the data disk (reset, restore and
-    create) runs under the installation's lock, so that it neither interleaves
+    atomically. What creates, replaces or snapshots the data disk runs
+    under the installation's lock, so that it neither interleaves
     with a start's preparation of the disk and its identity nor leaves an
     identity that a start made meanwhile. The decision was made before the
-    lock was taken, so a create or restore is checked again under it: another
+    lock was taken, so a create, restore or update is checked again under it: another
     start may have made what this one would delete."""
-    if decision.action in ("reset", "restore", "create"):
+    if decision.action in ("reset", "restore", "create", "update", "migrate"):
         with installation_lock(instance):
             _revalidate(instance, decision)
             return _apply(instance, release, decision, now=now)
@@ -649,7 +649,8 @@ def _apply(
         write_state(instance, state)
         return state
     state = read_state(instance)
-    assert state is not None
+    if state is None:
+        raise InstanceError("the instance changed after the start was planned")
     if action in ("boot", "retry"):
         if not state.matches(release):
             raise InstanceError("the system disk changed after the start was planned")
@@ -657,6 +658,8 @@ def _apply(
         write_state(instance, updated)
         return updated
     assert action in ("update", "migrate")
+    if decide(state, data.is_file(), has_snapshot(instance, state), release).action != action:
+        raise InstanceError("the update changed after the start was planned: start again")
     if state.pending_update is not None:
         return apply(
             instance,

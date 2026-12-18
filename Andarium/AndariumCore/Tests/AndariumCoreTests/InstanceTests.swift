@@ -292,6 +292,20 @@ struct InstanceFileTests {
         #expect(try Data(contentsOf: files.data) == Data("android data".utf8))
     }
 
+    @Test func anOldUpdateDecisionCannotRestoreOverANewStart() throws {
+        let (files, root, _) = try started()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = release()
+        let decision = try files.decide(for: target)
+        let updating = try files.apply(decision, release: target)
+        let changed = Data("guest writes".utf8)
+        try changed.write(to: files.data)
+        #expect(throws: InstanceError.self) { try files.apply(decision, release: target) }
+        #expect(try Data(contentsOf: files.data) == changed)
+        #expect(try files.readState() == updating)
+        #expect(try Data(contentsOf: files.snapshot(for: target.releaseID)) == Data("android data".utf8))
+    }
+
     @Test func anUpdateSnapshotsTheDataAndCompletingItDeletesTheSnapshot() throws {
         let (files, root, _) = try started()
         defer { try? FileManager.default.removeItem(at: root) }

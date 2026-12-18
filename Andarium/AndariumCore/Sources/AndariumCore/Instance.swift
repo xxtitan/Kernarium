@@ -670,10 +670,15 @@ public struct InstanceFiles: Sendable {
 
     /// The decision's inputs as the files have them.
     public func decide(for release: ReleaseIdentity, flags: InstanceFlags = InstanceFlags()) throws -> InstanceDecision {
-        let state = try readState()
-        let manager = FileManager.default
-        return InstanceRules.decide(
-            state: state, dataDiskExists: manager.fileExists(atPath: data.path), snapshotExists: updateSnapshot(for: state) != nil,
+        try decide(for: release, state: readState(), flags: flags)
+    }
+
+    private func decide(
+        for release: ReleaseIdentity, state: InstanceState?, flags: InstanceFlags = InstanceFlags()
+    ) -> InstanceDecision {
+        InstanceRules.decide(
+            state: state, dataDiskExists: FileManager.default.fileExists(atPath: data.path),
+            snapshotExists: updateSnapshot(for: state) != nil,
             release: release, flags: flags
         )
     }
@@ -850,6 +855,9 @@ public struct InstanceFiles: Sendable {
             return current
         }
         precondition(action == .update || action == .migrate)
+        guard decide(for: release, state: current).action == action else {
+            throw InstanceError.refused("The update changed after the start was planned. Start again.")
+        }
         if current.pendingUpdate != nil {
             try apply(InstanceDecision(.restore, "Restore the data before the unfinished update."), release: release, now: now)
             return try apply(decide(for: release), release: release, now: now)

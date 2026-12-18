@@ -276,6 +276,21 @@ class InstanceFiles(unittest.TestCase):
                 android_instance.booted(instance, target)
             self.assertEqual((instance / "data.img").read_bytes(), b"guest data")
 
+    def test_an_old_update_decision_cannot_restore_over_a_new_start(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="android-instance-") as temporary:
+            instance = Path(temporary) / "instance"
+            self.apply(instance, release("rel-a", 100, "a" * 64))
+            data = instance / "data.img"
+            data.write_bytes(b"before")
+            target = release()
+            decision, updating = self.apply(instance, target)
+            data.write_bytes(b"guest writes")
+            with self.assertRaises(android_instance.InstanceError):
+                android_instance.apply(instance, target, decision)
+            self.assertEqual(data.read_bytes(), b"guest writes")
+            self.assertEqual(android_instance.read_state(instance), updating)
+            self.assertEqual((instance / updating.pending_update["snapshot"]).read_bytes(), b"before")
+
     def test_an_update_snapshots_with_a_clone_and_records_where_it_came_from(self) -> None:
         with tempfile.TemporaryDirectory(prefix="android-instance-") as temporary:
             instance = Path(temporary) / "instance"
