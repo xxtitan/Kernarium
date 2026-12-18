@@ -11,17 +11,17 @@ reading of them, its strict flow and its end-state checks run without a guest.
 
 from __future__ import annotations
 
-__import__("sys").dont_write_bytecode = True
-
 import argparse
 import importlib.util
-from pathlib import Path
 import socket
 import subprocess
+import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
+sys.dont_write_bytecode = True
 SCRIPT = Path(__file__).resolve().parents[2] / "integration/android/run_android_oobe.py"
 SPEC = importlib.util.spec_from_file_location("run_android_oobe", SCRIPT)
 assert SPEC is not None and SPEC.loader is not None
@@ -810,8 +810,8 @@ def workspace_tree(*, pages: int = 1, widgets: int = 0) -> str:
         if page == pages - 1:
             for widget in range(widgets):
                 lines.append(
-                    "                      com.android.launcher3.widget.LauncherAppWidgetHostView{ed1f61%d VFE....L. "
-                    "R.....ID 0,0-695,215 #%d}" % (widget, widget + 2)
+                    f"                      com.android.launcher3.widget.LauncherAppWidgetHostView{{ed1f61{widget} VFE....L. "
+                    f"R.....ID 0,0-695,215 #{widget + 2}}}"
                 )
                 lines.append(
                     "                        android.widget.LinearLayout{56f4e2 VFE...C.. ......ID 0,0-695,215}"
@@ -1038,7 +1038,7 @@ class WorkspaceViewTests(unittest.TestCase):
         self.assertEqual(runner.workspace_view(dump)[0], 1)
 
 
-# The app drawer as uiautomator dumps it on a guest of release r17 (opened with the launcher's ALL_APPS intent):
+# The app drawer as uiautomator dumps it (opened with the launcher's ALL_APPS intent):
 # the search container and one node per application, whose id is the launcher's `icon`.
 def drawer_hierarchy(*labels: str, search: bool = True) -> str:
     nodes = [node("Search apps", runner.DRAWER_SEARCH_ID, "[23,186][1155,343]")] if search else []
@@ -1063,17 +1063,18 @@ def workspace_hierarchy() -> str:
     )
 
 
-SIX = ("Calculator", "Calendar", "Files", "Gallery", "Music", "Settings")
+STOCK = ("Calculator", "Calendar", "Camera", "Files", "Gallery", "Messaging", "Music", "Settings")
 
 
 class FakeLauncher:
     """A guest whose launcher shows a home screen, and its app drawer once the ALL_APPS intent has been sent."""
 
-    def __init__(self, dump: str, log: str, drawer: tuple[str, ...] | None = SIX) -> None:
+    def __init__(self, dump: str, log: str, drawer: tuple[str, ...] | None = STOCK) -> None:
         self.dump = dump
         self.log = log
         self.dumps = 0
         self.drawer = drawer
+        self.expected_drawer = frozenset(STOCK)
         self.commands: list[str] = []
         self.opened = False
 
@@ -1103,20 +1104,26 @@ class FakeLauncher:
 
 class AppDrawerTests(unittest.TestCase):
     def test_the_drawer_is_read_from_the_icons_with_the_launchers_icon_id(self) -> None:
-        nodes = runner.parse_nodes(drawer_hierarchy(*SIX))
-        self.assertEqual(runner.drawer_labels(nodes), list(SIX))
-        self.assertEqual(runner.drawer_problems(runner.drawer_labels(nodes)), [])
+        nodes = runner.parse_nodes(drawer_hierarchy(*STOCK))
+        self.assertEqual(runner.drawer_labels(nodes), list(STOCK))
+        self.assertEqual(
+            runner.drawer_problems(runner.drawer_labels(nodes), runner.STOCK_DRAWER), []
+        )
 
     def test_the_home_screen_is_not_the_drawer(self) -> None:
         # Files and Settings sit in the dock with the same labels, but there is no search container.
         self.assertIsNone(runner.drawer_labels(runner.parse_nodes(workspace_hierarchy())))
-        self.assertEqual(runner.drawer_problems(None), ["the app drawer did not open"])
+        self.assertEqual(
+            runner.drawer_problems(None, runner.STOCK_DRAWER), ["the app drawer did not open"]
+        )
 
     def test_an_application_missing_from_the_drawer_is_named(self) -> None:
         labels = runner.drawer_labels(
-            runner.parse_nodes(drawer_hierarchy("Calendar", "Files", "Gallery", "Settings"))
+            runner.parse_nodes(
+                drawer_hierarchy("Calendar", "Camera", "Files", "Gallery", "Messaging", "Settings")
+            )
         )
-        problems = runner.drawer_problems(labels)
+        problems = runner.drawer_problems(labels, runner.STOCK_DRAWER)
         self.assertEqual(
             problems,
             [
@@ -1127,29 +1134,52 @@ class AppDrawerTests(unittest.TestCase):
 
     def test_a_dock_application_missing_from_the_drawer_is_named_without_the_excuse(self) -> None:
         labels = runner.drawer_labels(
-            runner.parse_nodes(drawer_hierarchy(*[label for label in SIX if label != "Files"]))
+            runner.parse_nodes(drawer_hierarchy(*[label for label in STOCK if label != "Files"]))
         )
-        self.assertEqual(runner.drawer_problems(labels), ["Files is not in the app drawer"])
+        self.assertEqual(
+            runner.drawer_problems(labels, runner.STOCK_DRAWER), ["Files is not in the app drawer"]
+        )
 
     def test_an_extra_or_repeated_application_is_a_problem(self) -> None:
-        labels = runner.drawer_labels(runner.parse_nodes(drawer_hierarchy(*SIX, "Camera", "Music")))
+        labels = runner.drawer_labels(
+            runner.parse_nodes(drawer_hierarchy(*STOCK, "Browser", "Music"))
+        )
         self.assertEqual(
-            runner.drawer_problems(labels),
+            runner.drawer_problems(labels, runner.STOCK_DRAWER),
             [
-                "Camera is in the app drawer, which lists only the six applications of the image",
+                "Browser is unexpected in the app drawer",
                 "Music is in the app drawer twice",
             ],
         )
 
-    def test_the_four_applications_are_the_drawer_only_ones(self) -> None:
-        self.assertEqual(runner.DRAWER_ONLY_LABELS, {"Calendar", "Gallery", "Music", "Calculator"})
-        self.assertEqual(runner.DRAWER_LABELS, set(SIX))
+    def test_the_selected_image_requires_exactly_its_own_applications(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            release = Path(directory)
+            (release / "gapps").mkdir()
+            stock = runner.Device("adb", "serial", {}, release=release)
+            (release / "gapps/manifest.json").write_text("{}")
+            companion = runner.Device("adb", "serial", {}, release=release)
+        self.assertEqual(stock.expected_drawer, set(STOCK))
+        self.assertEqual(runner.Device("adb", "serial", {}).expected_drawer, set(STOCK))
+        self.assertEqual(companion.expected_drawer, {*STOCK, "Play Store"})
+        labels = [*STOCK, "Play Store"]
+        self.assertEqual(runner.drawer_problems(labels, companion.expected_drawer), [])
+        self.assertEqual(
+            runner.drawer_problems(labels, stock.expected_drawer),
+            ["Play Store is unexpected in the app drawer"],
+        )
+        self.assertEqual(
+            runner.drawer_problems(list(STOCK), companion.expected_drawer),
+            [
+                "Play Store is not in the app drawer: it is off the home screen only, not uninstalled"
+            ],
+        )
 
     def test_the_drawer_is_opened_with_the_intent_and_the_home_screen_is_restored(self) -> None:
         guest = FakeLauncher(home_dump(), CLEAN)
         with mock.patch.object(runner.time, "sleep"):
             labels = runner.open_app_drawer(guest)
-        self.assertEqual(labels, list(SIX))
+        self.assertEqual(labels, list(STOCK))
         self.assertEqual(
             guest.commands,
             [
@@ -1180,7 +1210,7 @@ class AppDrawerTests(unittest.TestCase):
 
         guest = Flaky(home_dump(), CLEAN)
         with mock.patch.object(runner.time, "sleep"):
-            self.assertEqual(runner.open_app_drawer(guest), list(SIX))
+            self.assertEqual(runner.open_app_drawer(guest), list(STOCK))
 
 
 class CheckLauncherTests(unittest.TestCase):
@@ -1204,14 +1234,14 @@ class CheckLauncherTests(unittest.TestCase):
     def test_an_uninstalled_application_is_a_failure(self) -> None:
         with self.assertRaisesRegex(
             runner.Failure,
-            "app drawer is not the six applications: Music is not in the app drawer: "
+            "app drawer: Music is not in the app drawer: "
             "it is off the home screen only, not uninstalled",
         ):
             self.check(
                 FakeLauncher(
                     home_dump(),
                     CLEAN,
-                    drawer=("Calculator", "Calendar", "Files", "Gallery", "Settings"),
+                    drawer=tuple(label for label in STOCK if label != "Music"),
                 )
             )
 
@@ -1446,7 +1476,7 @@ class WaitBootedTests(unittest.TestCase):
         order: list[str] = []
         guest = mock.Mock()
         guest.poll.return_value = 0
-        options = mock.Mock(adb_port=5576, boot_timeout=100, locale_speech_probe=None)
+        options = mock.Mock(adb_port=5576, boot_timeout=100, locale_speech_probe=None, release=None)
         with (
             mock.patch.object(runner, "launch", return_value=(guest, Path("launcher.log"))),
             mock.patch.object(runner, "stop_launcher"),

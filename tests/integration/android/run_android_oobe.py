@@ -21,9 +21,9 @@ a fresh instance, and checks the contract in android/lineage-24/README.md:
   connected to VirtWifi, no status bar lock held by the wizard, and a home
   screen that is one page with an empty workspace, no widget and a dock of
   exactly Files and Settings, neither dropped while the launcher read its
-  layout, while the app drawer still lists all six applications (Calendar,
-  Gallery, Music and Calculator are reached from it). The
-  drop check reads the guest's log, so the runner raises the log buffers as
+  layout, while the app drawer lists the image's launcher applications
+  exactly once, including Play Store on the GApps companion. The drop
+  check reads the guest's log, so the runner raises the log buffers as
   soon as adb answers, before the wizard runs, and a log without the
   launcher's layout load is a failure, not a skipped check. `--width`,
   `--height` and `--dpi` pick the display, so a phone and a tablet density
@@ -52,9 +52,6 @@ process on any exit.
 
 from __future__ import annotations
 
-# Standalone runners must not leave source-adjacent bytecode caches.
-__import__("sys").dont_write_bytecode = True
-
 import argparse
 import json
 import os
@@ -68,15 +65,18 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ElementTree
-from typing import Callable
+from collections import Counter
+from collections.abc import Callable
 
+# Standalone runners must not leave source-adjacent bytecode caches.
+sys.dont_write_bytecode = True
 REPOSITORY = pathlib.Path(__file__).resolve().parents[3]
 LAUNCHER = REPOSITORY / "tools" / "boot_android.py"
 sys.path.insert(0, str(REPOSITORY / "tools"))
 sys.path.insert(0, str(REPOSITORY / "tests" / "integration" / "support"))
 import android_provision  # noqa: E402
-from android_instance import DATA_DISK, IDENTITY_FILE  # noqa: E402
 import slot_ports  # noqa: E402
+from android_instance import DATA_DISK, IDENTITY_FILE  # noqa: E402
 
 DEFAULT_ADB_PORT = 5576
 
@@ -96,7 +96,7 @@ NAVBAR_3BUTTON = "com.android.internal.systemui.navbar.threebutton"
 WIFI_NETWORK = "VirtWifi"
 LAUNCHER_ACTIVITY = f"{LAUNCHER_PACKAGE}/.uioverrides.QuickstepLauncher"
 # The launcher's default layout (android/lineage-24/overlay/overlay/packages/apps/Launcher3): the dock holds
-# these two and the workspace nothing. The other four applications with a launcher activity stay in the app drawer.
+# these two and the workspace nothing. Other launcher applications stay in the app drawer.
 DOCK_APPS = frozenset(
     {
         ("com.android.settings", "com.android.settings.Settings"),
@@ -104,8 +104,9 @@ DOCK_APPS = frozenset(
     }
 )
 # What the app drawer lists: every application with a launcher activity, by the label the launcher shows.
-DRAWER_LABELS = frozenset({"Calculator", "Calendar", "Files", "Gallery", "Music", "Settings"})
-DRAWER_ONLY_LABELS = DRAWER_LABELS - {"Files", "Settings"}
+STOCK_DRAWER = frozenset(
+    {"Calculator", "Calendar", "Camera", "Files", "Gallery", "Messaging", "Music", "Settings"}
+)
 ALL_APPS_ACTION = "android.intent.action.ALL_APPS"
 DRAWER_ICON_ID = f"{LAUNCHER_PACKAGE}:id/icon"
 DRAWER_SEARCH_ID = f"{LAUNCHER_PACKAGE}:id/search_container_all_apps"
@@ -320,25 +321,24 @@ def drawer_labels(nodes: list[dict[str, str]]) -> list[str] | None:
     )
 
 
-def drawer_problems(labels: list[str] | None) -> list[str]:
-    """What is wrong with the app drawer: it lists the six applications, each once, and nothing else."""
+def drawer_problems(labels: list[str] | None, expected: frozenset[str]) -> list[str]:
+    """The app drawer lists each expected application once and nothing else."""
     if labels is None:
         return ["the app drawer did not open"]
     problems = []
-    for label in sorted(DRAWER_LABELS - set(labels)):
+    counts = Counter(labels)
+    for label in sorted(expected - counts.keys()):
         problems.append(
             f"{label} is not in the app drawer"
             + (
                 ": it is off the home screen only, not uninstalled"
-                if label in DRAWER_ONLY_LABELS
+                if label not in {"Files", "Settings"}
                 else ""
             )
         )
-    for label in sorted(set(labels) - DRAWER_LABELS):
-        problems.append(
-            f"{label} is in the app drawer, which lists only the six applications of the image"
-        )
-    for label in sorted({label for label in labels if labels.count(label) > 1}):
+    for label in sorted(counts.keys() - expected):
+        problems.append(f"{label} is unexpected in the app drawer")
+    for label in sorted(label for label, count in counts.items() if count > 1):
         problems.append(f"{label} is in the app drawer twice")
     return problems
 
@@ -457,10 +457,20 @@ def disabled_components(dumpsys_package: str) -> set[str]:
 class Device:
     """The guest as the host's adb sees it: the shared server, always named by serial."""
 
-    def __init__(self, adb: str, serial: str, environment: dict[str, str]) -> None:
+    def __init__(
+        self,
+        adb: str,
+        serial: str,
+        environment: dict[str, str],
+        *,
+        release: pathlib.Path | None = None,
+    ) -> None:
         self.adb = adb
         self.serial = serial
         self.environment = environment
+        self.expected_drawer = STOCK_DRAWER
+        if release is not None and (release.expanduser() / "gapps/manifest.json").is_file():
+            self.expected_drawer |= {"Play Store"}
 
     def run(self, *arguments: str, timeout: int = 30) -> subprocess.CompletedProcess:
         return subprocess.run(
@@ -780,11 +790,10 @@ def open_app_drawer(device: Device) -> list[str] | None:
 
 
 def check_app_drawer(device: Device) -> None:
-    """The four applications that are off the home screen are still installed and listed in the app drawer."""
-    problems = drawer_problems(open_app_drawer(device))
+    problems = drawer_problems(open_app_drawer(device), device.expected_drawer)
     if problems:
-        raise Failure("the app drawer is not the six applications: " + "; ".join(problems))
-    print("app drawer: lists " + ", ".join(sorted(DRAWER_LABELS)))
+        raise Failure("app drawer: " + "; ".join(problems))
+    print("app drawer: lists " + ", ".join(sorted(device.expected_drawer)))
 
 
 def check_launcher(device: Device) -> None:
@@ -983,7 +992,7 @@ def run_guest(
 ) -> None:
     guest, log_path = launch(options, scratch, name, adb, extra)
     try:
-        device = Device(adb, f"127.0.0.1:{options.adb_port}", environment)
+        device = Device(adb, f"127.0.0.1:{options.adb_port}", environment, release=options.release)
         wait_booted(device, options.boot_timeout, guest)
         exercise(device, log_path)
     except (Failure, subprocess.TimeoutExpired, OSError):
