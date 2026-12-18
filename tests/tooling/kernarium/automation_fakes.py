@@ -98,6 +98,13 @@ from contextlib import contextmanager
 # a PATH that names a directory the owner removed (the tool guard) finds no `ps`.
 PS = shutil.which("ps", path=os.confstr("CS_PATH")) or "/bin/ps"
 
+# A macOS framework launcher re-execs Python.app. ps then shows the framework
+# binary in place of the interpreter written in each fake tool's shebang.
+FRAMEWORK_PYTHON = Path(sys.base_prefix) / "Resources/Python.app/Contents/MacOS/Python"
+INTERPRETERS = (sys.executable,)
+if FRAMEWORK_PYTHON.is_file():
+    INTERPRETERS += (str(FRAMEWORK_PYTHON.resolve()),)
+
 # The block xcodebuild prints when the connection to the device is lost, as its
 # log shows it (the launch report ids, the pointers and the device are left
 # out); `{stamp}` is the line's time and `{pid}` the pid of the xcodebuild that
@@ -744,7 +751,7 @@ class FakeDevice:
         """Whether a command line is one of this fixture's own: a fake tool, or
         the script working in the fixture's state directory. The root is made
         for this fixture alone, so no other process carries it."""
-        return command.startswith(f"{sys.executable} {self.bin}/") or (
+        return any(command.startswith(f"{exe} {self.bin}/") for exe in INTERPRETERS) or (
             "ipad-automation.py " in command and f" --state-dir {self.root}/" in command
         )
 
