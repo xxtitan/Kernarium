@@ -5,6 +5,46 @@ import Foundation
 import Testing
 @testable import Andarium
 
+/// The package list and the manager's responses to the installer's launch checks.
+final class RootManagerShell: GuestShell, @unchecked Sendable {
+    private let lock = NSLock()
+    private var asked: [String] = []
+    private let listing: GuestShellOutput
+    private let package: String
+
+    init(listing: String, exit: Int = 0, package: String = "com.topjohnwu.magisk") {
+        self.listing = GuestShellOutput(text: listing, exitCode: exit)
+        self.package = package
+    }
+
+    var commands: [String] { lock.withLock { asked } }
+
+    func run(_ command: String, limit: Duration) async throws -> GuestShellOutput {
+        lock.withLock { asked.append(command) }
+        if command.hasPrefix("pm list") { return listing }
+        return Self.openingAnswer(command, package: package)
+    }
+
+    static func openingAnswer(_ command: String, package: String = "com.topjohnwu.magisk") -> GuestShellOutput {
+        let component = "\(package)/.ui.MainActivity"
+        if command.hasPrefix("am get-started-user-state") {
+            return GuestShellOutput(text: "RUNNING_UNLOCKED\n", exitCode: 0)
+        }
+        if command.hasPrefix("cmd package resolve-activity") {
+            return GuestShellOutput(
+                text: "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\n\(component)\n",
+                exitCode: 0)
+        }
+        if command.hasPrefix("am start") {
+            return GuestShellOutput(text: "Starting: Intent { cmp=\(component) }\n", exitCode: 0)
+        }
+        if command.hasPrefix("dumpsys activity activities") {
+            return GuestShellOutput(text: "  topDisplayFocusedRootTask=Task{4125ccd #6 type=standard A=10126:\(package)}\n", exitCode: 0)
+        }
+        return GuestShellOutput(text: "", exitCode: 0)
+    }
+}
+
 /// What a start does about root, as the model plays it against a driver that
 /// records: the ramdisk the guest is written with before the runtime is
 /// handed the start, and the boot screen's Magisk app step.
@@ -19,38 +59,6 @@ final class RootStartTests {
         name: "iPad", processorCount: 6, memory: MemoryPolicy(maximumsMiB: [4096]), freeStorageBytes: 40_000_000_000
     )
     private let release = RootRelease(versionName: "v31.1", versionCode: 31100, apkPath: "root/Magisk-v31.1.apk")
-
-    /// What the image answers to the commands that open the Magisk app once it
-    /// is in: user 0 unlocked, the launcher activity, a start the activity
-    /// manager takes and the app's task in focus. Nil for any other command.
-    private nonisolated static func openingAnswer(_ command: String) -> GuestShellOutput? {
-        if command.hasPrefix("am get-started-user-state") { return GuestShellOutput(text: "RUNNING_UNLOCKED\n", exitCode: 0) }
-        if command.hasPrefix("cmd package resolve-activity") {
-            return GuestShellOutput(text: "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\ncom.topjohnwu.magisk/.ui.MainActivity\n", exitCode: 0)
-        }
-        if command.hasPrefix("am start") {
-            return GuestShellOutput(text: "Starting: Intent { cmp=com.topjohnwu.magisk/.ui.MainActivity }\n", exitCode: 0)
-        }
-        if command.hasPrefix("dumpsys activity activities") {
-            return GuestShellOutput(text: "  topDisplayFocusedRootTask=Task{4125ccd #6 type=standard A=10126:com.topjohnwu.magisk}\n", exitCode: 0)
-        }
-        return nil
-    }
-
-    /// A guest shell that answers the package list with `listing` and
-    /// remembers what it was asked.
-    private final class Shell: GuestShell, @unchecked Sendable {
-        private let lock = NSLock()
-        private var asked: [String] = []
-        let listing: String
-        init(listing: String) { self.listing = listing }
-        var commands: [String] { lock.withLock { asked } }
-        func run(_ command: String, limit: Duration) async throws -> GuestShellOutput {
-            lock.withLock { asked.append(command) }
-            if let answer = RootStartTests.openingAnswer(command) { return answer }
-            return GuestShellOutput(text: command.hasPrefix("pm list") ? listing : "", exitCode: 0)
-        }
-    }
 
     /// A guest shell whose answer waits until the test lets it go, and that
     /// a cancel does not end: a package list that is slow to come.
@@ -81,7 +89,7 @@ final class RootStartTests {
                 lock.withLock { opening = true }
                 while !lock.withLock({ open }) { try? await Task.sleep(for: .milliseconds(5)) }
             }
-            return RootStartTests.openingAnswer(command) ?? GuestShellOutput(text: "", exitCode: 0)
+            return RootManagerShell.openingAnswer(command)
         }
         func release() { lock.withLock { open = true } }
         func waitUntilOpening() async {
@@ -137,8 +145,40 @@ final class RootStartTests {
         #expect(pausedDriver.begunGuests.first?.root.startRooted == false)
     }
 
+    @Test(arguments: RootProvider.allCases)
+    func anUnavailableChoiceDoesNotTurnOnTheRemainingProvider(_ saved: RootProvider) {
+        let (model, driver) = model(rootOn: false)
+        let carried: RootProvider = saved == .magisk ? .kernelsu : .magisk
+        model.guest?.root.setProvider(saved)
+        model.guest?.root.attention = .failedStart
+        model.availableRootProviders = [carried]
+        #expect(model.rootProvider == nil)
+        #expect(!model.rootOn)
+        #expect(model.rootAttention == nil)
+        #expect(model.displayedRootProvider == carried)
+        model.tryRootAgain()
+        #expect(driver.begun.isEmpty)
+        #expect(model.guest?.root.provider == saved)
+        #expect(model.guest?.root.attention == .failedStart)
+        model.setRoot(true)
+        #expect(model.pendingRootProvider == carried)
+        model.cancelRootWarning()
+        model.availableRootProviders = [.magisk, .kernelsu]
+        #expect(model.rootProvider == saved)
+        #expect(model.rootAttention == .failedStart)
+    }
+
+    @Test func aLateRetryAfterTurningRootOffDoesNotStartMagisk() {
+        let (model, driver) = model(rootOn: true)
+        model.guest?.root.attention = .failedStart
+        model.setRoot(false)
+        model.tryRootAgain()
+        #expect(model.guest?.root.provider == nil)
+        #expect(driver.begun.isEmpty)
+    }
+
     @Test func theStepPutsTheAppInWhenTheGuestHasNoneAndRemembersIt() async {
-        let shell = Shell(listing: "")
+        let shell = RootManagerShell(listing: "")
         let (model, driver) = model(rootOn: true, shell: shell)
         model.start(.normal)
         var installing = 0
@@ -152,7 +192,7 @@ final class RootStartTests {
         #expect(model.alert == nil)
         // The next start's boot, with the app there at the carried version, installs nothing more.
         var again = 0
-        driver.guestShell = Shell(listing: "package:com.topjohnwu.magisk versionCode:31100\n")
+        driver.guestShell = RootManagerShell(listing: "package:com.topjohnwu.magisk versionCode:31100\n")
         model.rootAppInstalling = false
         await model.runRootAppStep(kind: .normal) { again += 1 }
         #expect(again == 0)
@@ -160,8 +200,28 @@ final class RootStartTests {
         #expect(!model.rootAppInstalling)
     }
 
+    @Test func aKernelSUStartRecordsAndOpensOnlyItsOwnManager() async throws {
+        let package = "me.weishu.kernelsu"
+        let shell = RootManagerShell(listing: "", package: package)
+        let (model, driver) = model(rootOn: false, shell: shell)
+        let dual = try #require(RootRelease(
+            magisk: release.magisk,
+            kernelsu: .init(versionName: "v3.3.2", versionCode: 32_767, apkPath: "ksu/manager.apk")))
+        driver.rootRelease = dual
+        model.availableRootProviders = dual.availableProviders
+        model.confirmRoot(.kernelsu)
+        model.start(.normal)
+        await model.runRootAppStep(kind: .normal) {}
+        #expect(driver.installedRootProviders == [.kernelsu])
+        #expect(model.guest?.root.ksuAppInstall?.opened == true)
+        #expect(model.guest?.root.ksuAppVersionCode == 32_767)
+        #expect(model.guest?.root.appInstall == nil)
+        #expect(shell.commands.contains { $0.hasPrefix("am start") && $0.contains(" -n '\(package)/") })
+        #expect(!shell.commands.contains { $0.contains("com.topjohnwu.magisk") })
+    }
+
     @Test func theConfirmedProviderIsTheOneStartedAndInstalled() async throws {
-        let shell = Shell(listing: "")
+        let shell = RootManagerShell(listing: "")
         let (model, driver) = model(rootOn: true, shell: shell)
         let dual = try #require(RootRelease(
             magisk: release.magisk,
@@ -193,7 +253,7 @@ final class RootStartTests {
     }
 
     @Test func aFailedInstallIsAnAlertAndTheBootGoesOnWithTheStateUnchanged() async {
-        let shell = Shell(listing: "")
+        let shell = RootManagerShell(listing: "")
         let (model, driver) = model(rootOn: true, shell: shell)
         driver.install = { _ in throw InstanceError.refused("No.") }
         model.start(.normal)
@@ -208,7 +268,7 @@ final class RootStartTests {
     /// The step saves what it found before it says the app failed: when the save
     /// fails too, both are told, one after the other.
     @Test func aFailedInstallThatCannotBeSavedSaysBoth() async throws {
-        let shell = Shell(listing: "")
+        let shell = RootManagerShell(listing: "")
         let (model, driver) = model(rootOn: true, shell: shell)
         driver.install = { _ in throw InstanceError.refused("No.") }
         model.start(.normal)
@@ -223,7 +283,7 @@ final class RootStartTests {
     }
 
     @Test func aBootThatTheRecordSaysUsedRecoveryNeverInstalls() async {
-        let shell = Shell(listing: "")
+        let shell = RootManagerShell(listing: "")
         let (model, driver) = model(rootOn: true, shell: shell)
         model.start(.normal)
         // Android restarted in place into recovery: what the start asked for is not what booted.
@@ -234,7 +294,7 @@ final class RootStartTests {
     }
 
     @Test func aStartThatNeverReachedTheRuntimeInstallsNothing() async {
-        let shell = Shell(listing: "")
+        let shell = RootManagerShell(listing: "")
         let (model, driver) = model(rootOn: true, shell: shell)
         driver.recordsTheBoot = false
         model.start(.normal)
@@ -261,7 +321,7 @@ final class RootStartTests {
     }
 
     @Test func aRestoreThatReplacedTheDiskAndCouldNotFinishForgetsTheAppBeforeTheNextInstallDecision() async {
-        let shell = Shell(listing: "")
+        let shell = RootManagerShell(listing: "")
         let (model, driver) = model(rootOn: true, shell: shell)
         model.guest?.root.appVersionCode = 31100
         model.guest?.root.appEverHandled = true
@@ -336,7 +396,7 @@ final class RootStartTests {
     }
 
     @Test func aStartWithoutRootAsksTheGuestNothing() async {
-        let shell = Shell(listing: "")
+        let shell = RootManagerShell(listing: "")
         let (model, driver) = model(rootOn: false, shell: shell)
         model.start(.normal)
         await model.runRootAppStep(kind: .normal) {}
@@ -346,7 +406,7 @@ final class RootStartTests {
     }
 
     @Test func recoveryHasNoMagiskAppStep() async {
-        let shell = Shell(listing: "")
+        let shell = RootManagerShell(listing: "")
         let (model, driver) = model(rootOn: true, shell: shell)
         model.start(.normal)
         await model.runRootAppStep(kind: .recovery) {}
@@ -479,6 +539,17 @@ final class RootStartTests {
         #expect(model.guest?.root.attention == .stoppedStart)
         #expect(model.guest?.root.on == true)
         #expect(driver.savedGuest?.root.attention == .stoppedStart)
+    }
+
+    @Test func onlyTheSelectedProviderAnswersAStoppedStart() {
+        let (model, driver) = model(rootOn: true)
+        model.guest?.root.attention = .stoppedStart
+        driver.sessionRecord = SessionRecord(text: record(end: "restarted", boot: "completed", ramdisk: "kernelsu"))
+        model.rootBootFinished(.normal)
+        #expect(model.rootAttention == .stoppedStart)
+        driver.sessionRecord = SessionRecord(text: record(end: "restarted", boot: "completed", ramdisk: "root"))
+        model.rootBootFinished(.normal)
+        #expect(model.rootAttention == nil)
     }
 
     @Test func aRunThatBootedAndThenEndedChangesNothing() {

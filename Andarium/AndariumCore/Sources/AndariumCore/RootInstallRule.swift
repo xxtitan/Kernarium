@@ -20,8 +20,7 @@ public enum RootInstallRule {
     /// An absent app is installed once in a period of root being on.
     public static let policy = Policy.oncePerOnPeriod
 
-    /// The installing start ends with the Magisk app on the guest's screen, so
-    /// that its one-time setup dialog is the first thing the person meets.
+    /// Launch the selected manager after installation for its first-time setup.
     public static let opensAppAfterInstall = true
 
     public enum Action: Equatable, Sendable {

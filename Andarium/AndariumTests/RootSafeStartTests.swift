@@ -22,16 +22,6 @@ final class RootSafeStartTests {
     private let release = RootRelease(versionName: "v31.1", versionCode: 31100, apkPath: "root/Magisk-v31.1.apk")
     private let target = "20261109-los24-r20"
 
-    private final class Shell: GuestShell, @unchecked Sendable {
-        private let lock = NSLock()
-        private var asked: [String] = []
-        var commands: [String] { lock.withLock { asked } }
-        func run(_ command: String, limit: Duration) async throws -> GuestShellOutput {
-            lock.withLock { asked.append(command) }
-            return GuestShellOutput(text: "package:com.topjohnwu.magisk versionCode:31100\n", exitCode: 0)
-        }
-    }
-
     private func model(
         rootOn: Bool = true, available: Bool = true, safeMode: Bool = true, plan: StartPlan = .normal,
         shell: (any GuestShell)? = nil
@@ -245,7 +235,7 @@ final class RootSafeStartTests {
     // MARK: The Magisk app and the bug report
 
     @Test func theMagiskAppStepWaitsForTheNextBootOfAnyKind() async {
-        let shell = Shell()
+        let shell = RootManagerShell(listing: "package:com.topjohnwu.magisk versionCode:31100\n")
         let (model, driver) = model(shell: shell)
         model.startSafely()
         await model.runRootAppStep(kind: .normal) {}
@@ -256,16 +246,18 @@ final class RootSafeStartTests {
         #expect(model.safeBootRun != model.bootRun)
         await model.runRootAppStep(kind: .normal) {}
         #expect(!shell.commands.isEmpty, "the next boot did not ask the guest")
+        #expect(model.guest?.root.appInstall?.opened == true)
     }
 
     @Test func aLaterStartRunsTheStepToo() async {
-        let shell = Shell()
+        let shell = RootManagerShell(listing: "package:com.topjohnwu.magisk versionCode:31100\n")
         let (model, _) = model(shell: shell)
         model.startSafely()
         model.runEnded(RunEnd(result: 0), uptimeSeconds: 100)
         model.start(.normal)
         await model.runRootAppStep(kind: .normal) {}
         #expect(!shell.commands.isEmpty)
+        #expect(model.guest?.root.appInstall?.opened == true)
     }
 
     @Test func theBugReportSaysTheLastStartWasSafeOnlyWhileItWas() {

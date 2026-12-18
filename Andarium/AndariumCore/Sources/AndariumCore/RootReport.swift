@@ -25,7 +25,7 @@ public enum RootReport {
     public static func text(
         state: RootState, release: RootRelease?, lastBoot: SessionRecord.BootRamdisk? = nil, safeStart: Bool = false
     ) -> String {
-        let activeProvider = lastBoot?.rootProvider ?? state.provider ?? .magisk
+        let activeProvider = lastBoot?.rootProvider ?? state.provider ?? release?.availableProviders.first ?? .magisk
         let providerLabel = activeProvider.displayName
         let switchState: String
         switch state.provider {

@@ -408,7 +408,7 @@ struct JitStartQuestionTests {
         #expect(answer.offered(by: relaunchedGuest.root))
         if answer.pausesRoot {
             #expect(
-                relaunched.guest?.bootsRooted(mode: .normal, releaseCarriesRoot: true) == false,
+                relaunchedGuest.bootRootProvider(mode: .normal, availableProviders: RootProvider.allCases) == nil,
                 "the next start after the failed one boots with root")
         }
 

@@ -41,25 +41,6 @@ final class RootRecoveryTests {
         return (model, driver)
     }
 
-    /// A guest shell that answers the package list with `listing`.
-    private final class Shell: GuestShell, @unchecked Sendable {
-        let listing: String
-        let exit: Int
-        init(listing: String, exit: Int = 0) { self.listing = listing; self.exit = exit }
-        func run(_ command: String, limit: Duration) async throws -> GuestShellOutput {
-            if command.hasPrefix("pm list") { return GuestShellOutput(text: listing, exitCode: exit) }
-            if command.hasPrefix("am get-started-user-state") { return GuestShellOutput(text: "RUNNING_UNLOCKED\n", exitCode: 0) }
-            if command.hasPrefix("cmd package resolve-activity") {
-                return GuestShellOutput(text: "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\ncom.topjohnwu.magisk/.ui.MainActivity\n", exitCode: 0)
-            }
-            if command.hasPrefix("am start") { return GuestShellOutput(text: "Starting: Intent { cmp=com.topjohnwu.magisk/.ui.MainActivity }\n", exitCode: 0) }
-            if command.hasPrefix("dumpsys activity activities") {
-                return GuestShellOutput(text: "  topDisplayFocusedRootTask=Task{4125ccd #6 type=standard A=10126:com.topjohnwu.magisk}\n", exitCode: 0)
-            }
-            return GuestShellOutput(text: "", exitCode: 0)
-        }
-    }
-
     // MARK: The card before an update
 
     @Test func theCardStandsOnlyBeforeAnUpdateThatBootsMagisk() {
@@ -123,7 +104,7 @@ final class RootRecoveryTests {
     // MARK: The Magisk app row
 
     @Test func anAppTheStepFoundAbsentAndLeftOutMakesTheRowAndAPresentOneTakesItAway() async {
-        let (model, driver) = model(shell: Shell(listing: ""))
+        let (model, driver) = model(shell: RootManagerShell(listing: ""))
         model.guest?.root.appVersionCode = 31100
         model.start(.normal)
         #expect(!model.rootAppReinstallOffered)
@@ -135,7 +116,7 @@ final class RootRecoveryTests {
         // The row shows when the guest is stopped: root on and not paused.
         #expect(model.rootAppReinstallOffered)
         // A later rooted start that finds the app clears it.
-        driver.guestShell = Shell(listing: "package:com.topjohnwu.magisk versionCode:31100\n")
+        driver.guestShell = RootManagerShell(listing: "package:com.topjohnwu.magisk versionCode:31100\n")
         model.start(.normal)
         await model.runRootAppStep(kind: .normal) {}
         #expect(model.guest?.root.appAbsentKept == false)
@@ -144,7 +125,7 @@ final class RootRecoveryTests {
     }
 
     @Test func aGuestThatCouldNotBeAskedChangesWhatTheLastAnswerWas() async {
-        let (model, _) = model(shell: Shell(listing: "", exit: 1))
+        let (model, _) = model(shell: RootManagerShell(listing: "", exit: 1))
         model.guest?.root.appVersionCode = 31100
         model.guest?.root.appAbsentKept = true
         model.start(.normal)
@@ -154,7 +135,7 @@ final class RootRecoveryTests {
     }
 
     @Test func anInstallClearsTheRow() async {
-        let (model, driver) = model(shell: Shell(listing: ""))
+        let (model, driver) = model(shell: RootManagerShell(listing: ""))
         model.guest?.root.appAbsentKept = true
         model.start(.normal)
         await model.runRootAppStep(kind: .normal) {}
@@ -180,7 +161,7 @@ final class RootRecoveryTests {
     }
 
     @Test func reinstallForgetsTheAppStartsAndroidAndTheStepInstallsIt() async {
-        let (model, driver) = model(shell: Shell(listing: ""))
+        let (model, driver) = model(shell: RootManagerShell(listing: ""))
         model.guest?.root.appVersionCode = 31100
         model.guest?.root.appInstall = .init(reason: .absent, installed: true)
         model.guest?.root.appAbsentKept = true

@@ -271,16 +271,7 @@ public struct RootState: Equatable, Codable, Sendable {
 
     /// Whether the start being handed to the runtime asks for a root ramdisk.
     /// Never saved.
-    public var startRooted: Bool {
-        get { startProvider != nil }
-        set {
-            if newValue {
-                if startProvider == nil { startProvider = provider ?? .magisk }
-            } else {
-                startProvider = nil
-            }
-        }
-    }
+    public var startRooted: Bool { startProvider != nil }
 
     /// The start that is being handed to the runtime is the person's "Start in
     /// safe mode": a start with root that asks the runtime for the one-shot
@@ -429,10 +420,6 @@ public struct RootState: Equatable, Codable, Sendable {
         setAbsentKept(false, for: target)
     }
 
-    public mutating func forgetApp() {
-        forgetApp(for: provider ?? .magisk)
-    }
-
     public mutating func adoptApp(from learned: RootState, for target: RootProvider) {
         guard provider == target else { return }
         if target == .kernelsu, ksuManager != learned.ksuManager {
@@ -447,15 +434,8 @@ public struct RootState: Equatable, Codable, Sendable {
         }
     }
 
-    public mutating func adoptApp(from learned: RootState) {
-        guard let active = provider else { return }
-        adoptApp(from: learned, for: active)
-    }
-
-    /// "Try with root again": the pause ends and the start that follows boots
-    /// the selected root provider.
+    /// Retrying ends a pause without changing the person's provider choice.
     public mutating func tryAgain() {
-        if provider == nil { provider = .magisk }
         attention = nil
     }
 
@@ -518,11 +498,6 @@ extension Guest {
             !root.paused, !withoutRootOnce
         else { return nil }
         return chosen
-    }
-
-    /// Whether a start in `mode` boots a root ramdisk.
-    public func bootsRooted(mode: StartMode, releaseCarriesRoot: Bool, withoutRootOnce: Bool = false) -> Bool {
-        mode == .normal && root.on && releaseCarriesRoot && !root.paused && !withoutRootOnce
     }
 }
 

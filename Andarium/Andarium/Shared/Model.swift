@@ -3042,7 +3042,7 @@ final class AppModel {
     private func holdRootChoicesForJitDecision() {
         func saved(_ root: RootState) -> RootState {
             var root = root
-            root.startRooted = false
+            root.startProvider = nil
             root.startSafe = false
             return root
         }

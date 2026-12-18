@@ -265,7 +265,7 @@ struct RootStateTests {
     @Test func theStateIsKeptWithTheGuest() throws {
         var guest = Guest.fresh(on: host)
         guest.root.setOn(true)
-        guest.root.startRooted = true
+        guest.root.startProvider = .magisk
         guest.root.appVersionCode = 31_100
         guest.root.appEverHandled = true
         guest.root.attention = .stoppedStart
@@ -274,7 +274,7 @@ struct RootStateTests {
         // process that ends between the save and the runtime's start leaves
         // nothing that says a boot used the Magisk ramdisk.
         var kept = guest.root
-        kept.startRooted = false
+        kept.startProvider = nil
         #expect(back.root == kept)
         #expect(!back.root.startRooted)
         #expect(!String(decoding: try JSONEncoder().encode(guest), as: UTF8.self).contains("ooted"))
@@ -332,32 +332,47 @@ struct RootStateTests {
         #expect(!root.on && root.attention == nil && root.appVersionCode == nil)
         // The guest still has had the app.
         #expect(root.appEverHandled)
-        root.attention = .failedStart
         root.tryAgain()
-        #expect(root.on && root.attention == nil && !root.paused)
+        #expect(!root.on && root.attention == nil)
     }
 
-    @Test func aStartBootsRootedOnlyWhenEverythingAllowsIt() {
+    @Test(arguments: RootProvider.allCases)
+    func retryingAPausedStartKeepsTheSelectedProvider(_ provider: RootProvider) {
+        var root = RootState()
+        root.setProvider(provider)
+        root.attention = .failedStart
+        root.tryAgain()
+        #expect(root.provider == provider && root.attention == nil && !root.paused)
+    }
+
+    @Test(arguments: RootProvider.allCases)
+    func aStartBootsOnlyTheChosenProviderWhenEverythingAllowsIt(_ provider: RootProvider) {
         var guest = Guest.fresh(on: host)
-        #expect(!guest.bootsRooted(mode: .normal, releaseCarriesRoot: true))
-        guest.root.setOn(true)
-        #expect(guest.bootsRooted(mode: .normal, releaseCarriesRoot: true))
-        #expect(!guest.bootsRooted(mode: .normal, releaseCarriesRoot: false), "a release with no root")
-        #expect(!guest.bootsRooted(mode: .recovery, releaseCarriesRoot: true), "recovery has its own ramdisk")
-        #expect(!guest.bootsRooted(mode: .normal, releaseCarriesRoot: true, withoutRootOnce: true))
+        func selected(_ providers: [RootProvider] = RootProvider.allCases) -> RootProvider? {
+            guest.bootRootProvider(mode: .normal, availableProviders: providers)
+        }
+
+        #expect(selected() == nil)
+        guest.root.setProvider(provider)
+        #expect(selected() == provider)
+        #expect(selected([provider]) == provider)
+        #expect(selected([]) == nil)
+        #expect(selected(RootProvider.allCases.filter { $0 != provider }) == nil)
+        #expect(guest.bootRootProvider(mode: .recovery, availableProviders: [provider]) == nil)
+        #expect(guest.bootRootProvider(mode: .normal, availableProviders: [provider], withoutRootOnce: true) == nil)
         guest.root.attention = .failedStart
-        #expect(!guest.bootsRooted(mode: .normal, releaseCarriesRoot: true), "paused after a failed start")
+        #expect(selected() == nil, "paused after a failed start")
         guest.root.attention = .stoppedStart
-        #expect(guest.bootsRooted(mode: .normal, releaseCarriesRoot: true), "a stop is no failure")
+        #expect(selected() == provider, "a stop is no failure")
+        guest.root.setProvider(nil)
         guest.root.attention = .turnedOffAfterFailure
-        guest.root.on = false
-        #expect(!guest.bootsRooted(mode: .normal, releaseCarriesRoot: true))
+        #expect(selected() == nil)
     }
 
     @Test func aStepThatRanEarlierAddsOnlyTheAppsBookkeeping() {
         var learned = RootState()
         learned.on = true
-        learned.startRooted = true
+        learned.startProvider = .magisk
         learned.appVersionCode = 31_100
         learned.appEverHandled = true
         learned.appInstall = .init(reason: .absent, installed: true)
@@ -365,12 +380,12 @@ struct RootStateTests {
         var now = RootState()
         now.on = true
         now.attention = .failedStart
-        now.adoptApp(from: learned)
+        now.adoptApp(from: learned, for: .magisk)
         #expect(now.on && now.attention == .failedStart && !now.startRooted)
         #expect(now.appVersionCode == 31_100 && now.appEverHandled && now.appInstall == learned.appInstall)
         // Root was turned off while the step ran: no period begins, and the switch stays off.
         var off = RootState()
-        off.adoptApp(from: learned)
+        off.adoptApp(from: learned, for: .magisk)
         #expect(!off.on && off.appVersionCode == nil && off.appInstall == nil)
         // Not even that the application ever put the app in: after off and on, that would suppress the install.
         #expect(!off.appEverHandled)
@@ -378,14 +393,14 @@ struct RootStateTests {
         var newer = RootState()
         newer.on = true
         newer.appVersionCode = 32_000
-        newer.adoptApp(from: learned)
+        newer.adoptApp(from: learned, for: .magisk)
         #expect(newer.appVersionCode == 32_000)
     }
 
     @Test func aFactoryResetKeepsTheChoiceAndForgetsTheApp() {
         var guest = Guest.fresh(on: host)
         guest.root.setOn(true)
-        guest.root.startRooted = true
+        guest.root.startProvider = .magisk
         guest.root.appVersionCode = 31_100
         guest.root.appEverHandled = true
         guest.root.appInstall = .init(reason: .absent, installed: true)
@@ -399,7 +414,7 @@ struct RootStateTests {
     @Test func aSafeStartIsNeverSavedAndEndsWithAFailedStart() throws {
         var guest = Guest.fresh(on: host)
         guest.root.setOn(true)
-        guest.root.startRooted = true
+        guest.root.startProvider = .magisk
         guest.root.startSafe = true
         let text = String(decoding: try JSONEncoder().encode(guest), as: UTF8.self)
         #expect(!text.contains("startSafe"), "the request of one start is nobody's record")
@@ -461,7 +476,7 @@ struct RootStateTests {
         #expect(paused.appAbsentKept, "a pause is not the end of the period")
         var forgotten = flagged()
         forgotten.appEverHandled = true
-        forgotten.forgetApp()
+        forgotten.forgetApp(for: .magisk)
         #expect(forgotten.on && forgotten.appVersionCode == nil && forgotten.appInstall == nil && !forgotten.appAbsentKept)
         #expect(forgotten.appEverHandled, "the guest has had the app")
         // What the rule records after an install clears it too.
@@ -473,7 +488,7 @@ struct RootStateTests {
         learned.appAbsentKept = true
         var now = flagged(on: true)
         now.appAbsentKept = false
-        now.adoptApp(from: learned)
+        now.adoptApp(from: learned, for: .magisk)
         #expect(!now.appAbsentKept, "the finding is the model's to apply, with its boot and period")
     }
 
@@ -579,7 +594,7 @@ struct RootRulesTests {
     @Test func aFailedStartPausesRootByDefault() {
         #expect(RootFallbackRule.behaviour == .bootStockOnce)
         var root = state()
-        root.startRooted = true
+        root.startProvider = .magisk
         #expect(RootFallbackRule.failed(&root))
         #expect(root.on && !root.startRooted && root.paused && root.attention == .failedStart)
         var other = state()
@@ -711,6 +726,14 @@ actor RootCounter {
         #expect(text.split(separator: "\n").count == 4)
         #expect(text.contains("root switch: off"))
         #expect(text.contains("the release carries root: no"))
+    }
+
+    @Test func aStockStartOnAKernelSUOnlyReleaseNamesItsOwnRamdisk() throws {
+        let variant = RootRelease.Variant(versionName: "v3.3.2", versionCode: 32767, apkPath: "ksu/KernelSU.apk")
+        let release = try #require(RootRelease(kernelsu: variant))
+        let text = RootReport.text(state: RootState(), release: release, lastBoot: .stock)
+        #expect(text.contains("booted the KernelSU ramdisk: no"))
+        #expect(!text.contains("Magisk"))
     }
 
     @Test func theLastBootsRamdiskIsWhatTheRecordSaysAndNotWhatWasAskedFor() {

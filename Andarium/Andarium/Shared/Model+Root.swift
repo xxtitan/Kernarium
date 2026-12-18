@@ -8,8 +8,11 @@ import Foundation
 /// becomes of it with root off, and what a failed start does) are the
 /// `Root...Rule` enums there.
 extension AppModel {
-    /// Selected root provider on the guest, nil when root is off.
-    var rootProvider: RootProvider? { guest?.root.provider }
+    /// Home shows the saved choice only while this release carries it.
+    var rootProvider: RootProvider? {
+        guard let saved = guest?.root.provider, availableRootProviders.contains(saved) else { return nil }
+        return saved
+    }
 
     /// A Magisk-only release uses the original switch.
     var usesRootMenu: Bool { availableRootProviders.contains(.kernelsu) }
@@ -21,10 +24,13 @@ extension AppModel {
 
     /// The switch as Home shows it: on is the person's choice, and a pause that
     /// the application put on root after a failed start does not turn it off.
-    var rootOn: Bool { guest?.root.on ?? false }
+    var rootOn: Bool { rootProvider != nil }
 
     /// What Home owes the person about root, if anything.
-    var rootAttention: RootState.Attention? { guest?.root.attention }
+    var rootAttention: RootState.Attention? {
+        guard let root = guest?.root, root.provider == rootProvider else { return nil }
+        return root.attention
+    }
 
     /// Selects a root provider (`nil` for Off). Choosing a provider asks for
     /// confirmation first; choosing Off applies immediately.
@@ -36,7 +42,7 @@ extension AppModel {
             pendingRootProvider = target
         } else {
             pendingRootProvider = nil
-            guard rootOn || rootAttention != nil else { return }
+            guard guest?.root.on == true || rootAttention != nil else { return }
             guest?.root.setProvider(nil)
             rootPeriod &+= 1
             persistNow()
@@ -114,14 +120,19 @@ extension AppModel {
     /// record of it, never the request that was made.
     private var currentRootRecord: SessionRecord? { driver?.currentSessionRecord() }
 
+    private var selectedRootRecord: SessionRecord? {
+        guard let selected = rootProvider, let record = currentRootRecord,
+            record.ramdisk?.rootProvider == selected
+        else { return nil }
+        return record
+    }
+
     /// The run of a start with root ended: a restart loop before Android booted
     /// is a failed start, and so is a kernel's error exit the record shows; a
     /// stop by the person before it is a stopped one. Whether the boot used
     /// the selected root ramdisk is the record's word.
     func rootRunEnded(_ end: RunEnd) {
-        guard let record = currentRootRecord, let selected = rootProvider,
-            record.ramdisk?.rootProvider == selected
-        else { return }
+        guard let record = selectedRootRecord else { return }
         let booted = bootTracker.isReady
         if RootFallbackRule.endedBeforeBoot(end, bootCompleted: booted) || RootFallbackRule.endedBeforeBoot(record) {
             // The pause is decided from this run's record, which stays until it is saved.
@@ -139,9 +150,7 @@ extension AppModel {
     /// Android booted with the selected root ramdisk: a stopped start that waited for
     /// the person's decision is answered by it.
     func rootBootFinished(_ kind: BootKind) {
-        guard kind != .recovery, guest?.root.attention == .stoppedStart,
-            currentRootRecord?.ramdisk?.isRooted == true
-        else { return }
+        guard kind != .recovery, rootAttention == .stoppedStart, selectedRootRecord != nil else { return }
         guest?.root.attention = nil
     }
 
@@ -150,7 +159,7 @@ extension AppModel {
     /// admission and its refusals. A start that cannot begin leaves the pause
     /// ended and says what Start would say.
     func tryRootAgain() {
-        guard guest != nil, !jitCoordinator.startWaitsForStikDebug else { return }
+        guard rootOn, rootAttention == .failedStart, !jitCoordinator.startWaitsForStikDebug else { return }
         rootActionCapture = guest?.root
         guest?.root.tryAgain()
         rootPeriod &+= 1
@@ -173,10 +182,7 @@ extension AppModel {
     /// and the plan allows a start. Where the release has no support the action
     /// is absent, not dimmed: only an update of the application brings it.
     var rootSafeStartOffered: Bool {
-        guard rootSafeModeAvailable, let guest, let chosen = guest.root.provider,
-            availableRootProviders.contains(chosen)
-        else { return false }
-        return plan.allowsStart(.normal)
+        rootSafeModeAvailable && rootOn && plan.allowsStart(.normal)
     }
 
     /// The card's button: asks first, as the alert says what stays changed.
@@ -242,15 +248,11 @@ extension AppModel {
         closeRootUpdateNotice(for: release)
     }
 
-    // MARK: The Magisk app after Magisk's own uninstall
+    // MARK: Reinstalling the selected manager
 
-    /// Home's "Magisk app / Not in Android / Reinstall" row: root is on and
-    /// not paused, and the last start with root found the app absent and left
-    /// it out (`RootState.appAbsentKept`).
+    /// Home offers to reinstall a manager the last rooted start left absent.
     var rootAppReinstallOffered: Bool {
-        guard let root = guest?.root, let chosen = root.provider,
-            availableRootProviders.contains(chosen)
-        else { return false }
+        guard let root = guest?.root, let chosen = rootProvider else { return false }
         let state = driver?.rootRelease?.variant(for: chosen).map { root.forManager($0) } ?? root
         return !state.paused && state.absentKept(for: chosen)
     }
@@ -271,7 +273,7 @@ extension AppModel {
     /// The report entry for a bug report. The ramdisk of the last boot is the
     /// record's: this run's when one has begun, the previous session's before.
     func rootReportEntry() -> BugReportArchive.Entry? {
-        guard rootAvailable || rootOn, let state = guest?.root else { return nil }
+        guard let state = guest?.root, rootAvailable || state.on else { return nil }
         let lastBoot = currentRootRecord?.ramdisk ?? previousBootRamdisk
         return RootReport.entry(
             state: state, release: driver?.rootRelease, lastBoot: lastBoot, safeStart: lastStartWasSafe)
@@ -291,7 +293,7 @@ extension AppModel {
             await runRootOffStep(release: release, state: state, shell: shell)
             return
         }
-        guard booted == state.provider, availableRootProviders.contains(booted) else { return }
+        guard booted == rootProvider else { return }
         let run = bootRun
         let period = rootPeriod
         let outcome = await RootAppStep.run(
