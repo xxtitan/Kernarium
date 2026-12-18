@@ -392,6 +392,9 @@ class GappsSystemTests(unittest.TestCase):
         for bad in (
             log.replace("first-boot", "boot-after-ota"),
             "\n".join(rows[:-1]),
+            # A later boot cannot supply the missing results or end of this one.
+            "\n".join(rows[:3] + rows[0:1] + rows[3:]),
+            log + "\n" + log.replace("SKIPPED", "PERFORMED", 1),
             log.replace("SKIPPED", "PERFORMED", 1),
             log.replace("com.android.vending", "other.app"),
             log.replace("/system/framework/oat", "/data/dalvik-cache"),

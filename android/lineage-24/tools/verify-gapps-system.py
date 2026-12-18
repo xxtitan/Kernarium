@@ -4,13 +4,14 @@
 
 from __future__ import annotations
 
-__import__("sys").dont_write_bytecode = True
-
 import argparse
 import re
+import sys
 from pathlib import Path
 
-import gapps_image
+sys.dont_write_bytecode = True
+
+import gapps_image  # noqa: E402
 
 
 def error(message: str) -> SystemExit:
@@ -21,11 +22,12 @@ def verify_first_boot(manifest: dict, log: str) -> None:
     """A skipped package alone could be using a previous boot's data cache."""
     if manifest["schema_version"] != gapps_image.ARTIFACT_SCHEMA:
         raise error("the image does not carry the GApps ART artifacts")
-    start = re.search(r"ArtService: Dexopting \d+ packages with reason=first-boot\b", log)
-    end = "Watchdog: Resuming HandlerChecker: main thread for reason: dexopt."
-    if not start or end not in log[start.end():]:
+    boots = re.split(r"ArtService: Dexopting \d+ packages with reason=first-boot\b", log, maxsplit=2)
+    if len(boots) != 2:
+        raise error("expected exactly one first-boot dexopt log")
+    window, end, _ = boots[1].partition("Watchdog: Resuming HandlerChecker: main thread for reason: dexopt.")
+    if not end:
         raise error("missing or incomplete first-boot dexopt log")
-    window = log[start.end():].split(end, 1)[0]
     skipped = set()
     for line in window.splitlines():
         if "ArtService: Dexopt result:" not in line:
