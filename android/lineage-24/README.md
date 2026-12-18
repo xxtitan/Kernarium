@@ -718,7 +718,14 @@ allows only device identity keys there and refuses a security patch older than
 the release's. The system partition's `ro.system.build.*` keep the release's
 values, because Android detects a system update from the partition fingerprints.
 
-`tools/gapps-system.py build` uses the `macos-android17` launcher and 7-Zip
+`tools/gapps-system.py build` prepares the pinned ZIP through
+[`dependencies/prepare.sh`](../../dependencies/README.md#prepare-build-and-verify)
+on a dependency cache miss. `tools/gapps-system.py prepare` can populate the
+cache ahead of time. Use `build --no-fetch` for a cached build or
+`build --gapps-inputs PATH` for a specific local ZIP or directory. Both paths
+verify the pinned size and SHA-256 before extraction.
+
+The build uses the `macos-android17` launcher and 7-Zip
 with GPT and Ext support. It boots a disposable disk offline and packages
 only the first-boot `verify` pairs for Play Services, Play Store and Partner
 Setup. The APKs keep their original signatures. A read-only OverlayFS mount

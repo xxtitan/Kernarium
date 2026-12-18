@@ -9,9 +9,9 @@ installed release: the read-only system disk `guest/system.img`, its
 files under `root/` (a patched copy of its `init_boot` and the official APK),
 which are checked against the manifest's root record, the release's own
 `init_boot` and the APK. The runtime boots from that directory and creates the
-writable data disk beside the guest's own files. The staged files are copies of
-an accepted release, which is checked against its own manifest and layout; this
-script neither builds nor signs anything.
+writable data disk beside the guest's own files. Staging checks the release
+against its own manifest and layout. It uses installed companions by default
+and invokes their builders only on request.
 
 A developer build can stage an unsigned proof image instead (`--release DIR
 --unsigned-proof`): the proof of a change before a release carries it, built
@@ -62,6 +62,8 @@ DEFAULT_KSU_ACCEPTANCE = ROOT / "android/lineage-24/metadata/accepted-ksu.env"
 DEFAULT_KSU_ROOT = ROOT / ".build/android/ksu"
 GAPPS_BUILDER = ROOT / "android/lineage-24/tools/gapps-system.py"
 GAPPS_VERIFIER = ROOT / "android/lineage-24/tools/verify-gapps-system.py"
+# Allow for archive retries, three EROFS repacks and a guest boot for ART.
+GAPPS_BUILD_TIMEOUT = 2 * 60 * 60
 DEFAULT_GAPPS_ACCEPTANCE = ROOT / "android/lineage-24/metadata/accepted-gapps.env"
 DEFAULT_GAPPS_ROOT = ROOT / ".build/android/gapps"
 for _tools in (
@@ -300,25 +302,30 @@ def prepare_gapps_source(
     *,
     gapps_artifact: Path | None,
     gapps_inputs: Path | None,
+    build_gapps: bool,
     gapps_acceptance: Path,
     gapps_root: Path,
     temp_holder: list[Path],
 ) -> Path | None:
-    if gapps_artifact is not None and gapps_inputs is not None:
-        raise StageError("--gapps-artifact and --gapps-inputs are mutually exclusive")
-    if gapps_inputs is not None:
+    if build_gapps or gapps_inputs is not None:
         work = Path(tempfile.mkdtemp(prefix=".stage-gapps."))
         temp_holder.append(work)
         built = work / gapps_image.GAPPS_DIRECTORY
-        result = subprocess.run(
-            [
-                sys.executable, "-B", str(GAPPS_BUILDER), "build",
-                "--release", str(release),
-                "--gapps-inputs", str(gapps_inputs.resolve()),
-                "--output", str(built),
-            ],
-            capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL,
-        )
+        command = [
+            sys.executable, "-B", str(GAPPS_BUILDER), "build",
+            "--release", str(release),
+            "--output", str(built),
+        ]
+        if gapps_inputs is not None:
+            # Preserve links for the builder's local input checks.
+            command += ["--gapps-inputs", str(gapps_inputs.absolute())]
+        try:
+            result = subprocess.run(
+                command, capture_output=True, text=True, check=False,
+                stdin=subprocess.DEVNULL, timeout=GAPPS_BUILD_TIMEOUT,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise StageError(f"GApps build timed out after {error.timeout} seconds") from error
         if result.returncode != 0:
             detail = (result.stderr.strip() or result.stdout.strip()).splitlines()
             raise StageError(f"cannot synthesize GApps files: {detail[-1] if detail else 'no reason given'}")
@@ -868,13 +875,18 @@ def main(argv: list[str] | None = None) -> int:
         "--ksu-inputs", type=Path, metavar="DIR",
         help="synthesize and stage KernelSU files from the four pinned inputs in DIR",
     )
-    parser.add_argument(
+    gapps = parser.add_mutually_exclusive_group()
+    gapps.add_argument(
         "--gapps-artifact", type=Path, metavar="DIR",
         help="stage a prebuilt MindTheGapps companion artifact directory (android/lineage-24/tools/gapps-system.py)",
     )
-    parser.add_argument(
+    gapps.add_argument(
         "--gapps-inputs", type=Path, metavar="PATH",
-        help="synthesize and stage MindTheGapps Core system image from PATH",
+        help="build and stage MindTheGapps Core from a local ZIP or directory",
+    )
+    gapps.add_argument(
+        "--build-gapps", action="store_true",
+        help="build and stage MindTheGapps Core, downloading the pinned ZIP if needed",
     )
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument(
@@ -948,6 +960,7 @@ def main(argv: list[str] | None = None) -> int:
             manifest,
             gapps_artifact=arguments.gapps_artifact,
             gapps_inputs=arguments.gapps_inputs,
+            build_gapps=arguments.build_gapps,
             gapps_acceptance=arguments.gapps_acceptance,
             gapps_root=arguments.gapps_root,
             temp_holder=temp_dirs,

@@ -398,6 +398,78 @@ class StageSystemImageTests(unittest.TestCase):
         )
 
 
+class GappsOptionTests(unittest.TestCase):
+    def setUp(self):
+        self.root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.release = make_release(self.root / "releases").resolve()
+        spec = importlib.util.spec_from_file_location("stage_gapps_options", SCRIPT)
+        self.module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.module)
+        self.builder = self.enterContext(mock.patch.object(self.module.subprocess, "run"))
+        self.publish = self.enterContext(mock.patch.object(self.module, "stage"))
+
+    def stage(self, *options):
+        with mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+            return self.module.main(
+                [
+                    "--release", str(self.release),
+                    "--output", str(self.root / "out"),
+                    "--ksu-acceptance", str(self.root / "no-ksu.env"),
+                    "--gapps-acceptance", str(self.root / "no-gapps.env"),
+                    *options,
+                ]
+            )
+
+    def test_default_staging_never_invokes_the_builder(self):
+        self.assertEqual(self.stage(), 0)
+        self.builder.assert_not_called()
+        self.assertIsNone(self.publish.call_args.kwargs["gapps_source"])
+
+    def test_build_gapps_leaves_archive_preparation_to_the_producer(self):
+        self.builder.return_value = subprocess.CompletedProcess([], 0)
+        self.assertEqual(self.stage("--build-gapps"), 0)
+        self.builder.assert_called_once()
+        command = self.builder.call_args.args[0]
+        self.assertEqual(command[2:4], [str(self.module.GAPPS_BUILDER), "build"])
+        self.assertNotIn("--gapps-inputs", command)
+        self.assertEqual(command[command.index("--release") + 1], str(self.release))
+        self.assertGreater(self.builder.call_args.kwargs["timeout"], 0)
+        built = pathlib.Path(command[command.index("--output") + 1])
+        self.assertEqual(self.publish.call_args.kwargs["gapps_source"], built)
+        self.assertFalse(built.parent.exists())
+
+    def test_build_timeout_is_reported_before_publication(self):
+        self.builder.side_effect = subprocess.TimeoutExpired("builder", 123)
+        with self.assertRaisesRegex(SystemExit, "GApps build timed out after 123 seconds"):
+            self.stage("--build-gapps")
+        self.publish.assert_not_called()
+
+    def test_local_inputs_preserve_links_and_never_retry_with_a_download(self):
+        archive = self.root / "archive.zip"
+        archive.touch()
+        link = self.root / "link.zip"
+        link.symlink_to(archive)
+        self.builder.return_value = subprocess.CompletedProcess([], 1, "", "input must not be a symlink")
+        with self.assertRaisesRegex(SystemExit, "input must not be a symlink"):
+            self.stage("--gapps-inputs", str(link))
+        self.builder.assert_called_once()
+        command = self.builder.call_args.args[0]
+        self.assertEqual(command[command.index("--gapps-inputs") + 1], str(link))
+        self.publish.assert_not_called()
+
+    def test_gapps_options_are_mutually_exclusive(self):
+        for options in (
+            ("--build-gapps", "--gapps-inputs", "archive.zip"),
+            ("--build-gapps", "--gapps-artifact", "artifact"),
+            ("--gapps-inputs", "archive.zip", "--gapps-artifact", "artifact"),
+        ):
+            with self.subTest(options=options), self.assertRaises(SystemExit) as raised:
+                self.stage(*options)
+            self.assertEqual(raised.exception.code, 2)
+        self.builder.assert_not_called()
+        self.publish.assert_not_called()
+
+
 def set_path(*keys, value):
     """An edit that sets one manifest field, or removes it when the value is None."""
 

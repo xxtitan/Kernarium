@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Build, verify, describe and install the MindTheGapps companion system image.
 
-    gapps-system.py build --release DIR --gapps-inputs PATH --output DIR
+    gapps-system.py prepare [--no-fetch]
+    gapps-system.py build --release DIR --output DIR [--gapps-inputs PATH] [--no-fetch]
     gapps-system.py verify --artifact DIR [--release DIR] [--pin] [--accepted]
     gapps-system.py describe --artifact DIR [--archives yes|no]
     gapps-system.py install --artifact DIR --release DIR [--destination-root DIR]
@@ -36,6 +37,47 @@ def error(message: str) -> SystemExit:
     return SystemExit(f"GApps system builder: {message}")
 
 
+def prepare_archive(repo: Path, pin: gapps_image.Pin, *, no_fetch: bool) -> Path:
+    """Resolve the pinned GitHub release through the shared dependency cache."""
+    cache = Path(os.environ.get("UML_DEPENDENCY_CACHE") or repo / ".build/dependency-cache").absolute()
+    name = gapps_image.zip_filename(pin.version)
+    archive = cache / "archives" / f"{pin.zip_sha256}-{name}"
+    if pin.zip_size > gapps_image.MAX_GAPPS_ZIP_SIZE:
+        raise error(f"pinned GApps archive is too large: {pin.zip_size} bytes")
+    if archive.is_dir():
+        raise error(f"expected a cached GApps archive file: {archive}")
+    if archive.is_symlink() or archive.exists():
+        return gapps_image.resolve_pinned_zip(archive, pin, error)
+    if no_fetch:
+        raise error(f"missing cached GApps archive with --no-fetch: {archive}")
+
+    # Upstream publishes one repository per Android version and architecture.
+    android_version = pin.version.split("-", 1)[0]
+    project = f"{gapps_image.GAPPS_NAME}/{android_version}-{pin.arch}"
+    url = f"https://github.com/{project}/releases/download/{Path(name).stem}/{name}"
+    with tempfile.TemporaryDirectory(prefix="gapps-prepare.") as raw:
+        manifest = Path(raw) / "archives.tsv"
+        manifest.write_text(f"name\turl\tsha256\n{name}\t{url}\t{pin.zip_sha256}\n", encoding="utf-8")
+        result = subprocess.run(
+            [str(repo / "dependencies/prepare.sh"), "--archive-manifest", str(manifest), "--cache", str(cache)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=1350,  # prepare.sh can make four 300-second attempts.
+            check=False,
+        )
+        if result.returncode:
+            detail = result.stderr.strip().splitlines()
+            raise error(f"cannot prepare {name}: {detail[-1] if detail else result.returncode}")
+    return gapps_image.resolve_pinned_zip(archive, pin, error)
+
+
+def cmd_prepare(args: argparse.Namespace) -> None:
+    pin = gapps_image.read_pin(args.pin, error)
+    print(prepare_archive(args.repo.resolve(), pin, no_fetch=args.no_fetch))
+
+
 def _clone_or_copy(source: Path, destination: Path) -> None:
     cloned = subprocess.run(
         ["cp", "-c", str(source), str(destination)],
@@ -51,8 +93,9 @@ def _clone_or_copy(source: Path, destination: Path) -> None:
 def build_artifact(
     *,
     release: Path,
-    gapps_inputs: Path,
     output: Path,
+    gapps_inputs: Path | None = None,
+    no_fetch: bool = False,
     pin_path: Path = gapps_image.PIN_PATH,
     fsck_erofs: Path | None = None,
     mkfs_erofs: Path | None = None,
@@ -60,11 +103,10 @@ def build_artifact(
     seven_zip: Path | None = None,
     repo: Path = gapps_image.REPO_ROOT,
 ) -> Path:
-    if not release.is_absolute() or not gapps_inputs.is_absolute() or not output.is_absolute():
+    if any(not path.is_absolute() for path in (release, output, gapps_inputs) if path is not None):
         raise error("--release, --gapps-inputs and --output must be absolute local paths")
     magisk_image.real_directory(release, "the release directory", error)
     pin = gapps_image.read_pin(pin_path, error)
-    zip_path = gapps_image.resolve_pinned_zip(gapps_inputs, pin, error)
     fsck_bin = gapps_image.resolve_erofs_tool(fsck_erofs, "fsck.erofs", error)
     mkfs_bin = gapps_image.resolve_erofs_tool(mkfs_erofs, "mkfs.erofs", error)
 
@@ -76,9 +118,14 @@ def build_artifact(
     if resolved is None:
         raise error("the ART pass requires 7zz (or --seven-zip) with GPT and Ext support")
 
-    if output.exists() or output.is_symlink():
-        if output.is_symlink() or not output.is_dir() or any(output.iterdir()):
-            raise error(f"--output already exists and is not an empty real directory: {output}")
+    if output.is_symlink() or (output.exists() and (not output.is_dir() or any(output.iterdir()))):
+        raise error(f"--output already exists and is not an empty real directory: {output}")
+    zip_path = (
+        gapps_image.resolve_pinned_zip(gapps_inputs, pin, error)
+        if gapps_inputs is not None
+        else prepare_archive(repo, pin, no_fetch=no_fetch)
+    )
+    if output.exists():
         output.rmdir()
     output.parent.mkdir(parents=True, exist_ok=True)
     scratch = Path(tempfile.mkdtemp(prefix=f".{output.name}.", dir=output.parent))
@@ -118,6 +165,7 @@ def cmd_build(args: argparse.Namespace) -> None:
     out = build_artifact(
         release=args.release,
         gapps_inputs=args.gapps_inputs,
+        no_fetch=args.no_fetch,
         output=args.output,
         pin_path=args.pin,
         fsck_erofs=args.fsck_erofs,
@@ -190,16 +238,24 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
 
-    build_p = sub.add_parser("build")
+    inputs = argparse.ArgumentParser(add_help=False)
+    inputs.add_argument("--pin", type=Path, default=gapps_image.PIN_PATH)
+    inputs.add_argument("--repo", type=Path, default=gapps_image.REPO_ROOT)
+    inputs.add_argument("--no-fetch", action="store_true", help="require the pinned archive to be available locally")
+
+    prepare_p = sub.add_parser("prepare", parents=[inputs], help="cache the pinned archive and print its verified path")
+    prepare_p.set_defaults(func=cmd_prepare)
+
+    build_p = sub.add_parser("build", parents=[inputs])
     build_p.add_argument("--release", type=Path, required=True)
-    build_p.add_argument("--gapps-inputs", type=Path, required=True)
+    build_p.add_argument(
+        "--gapps-inputs", type=Path, help="use only this local ZIP or directory (default: prepare the pinned archive)"
+    )
     build_p.add_argument("--output", type=Path, required=True)
-    build_p.add_argument("--pin", type=Path, default=gapps_image.PIN_PATH)
     build_p.add_argument("--fsck-erofs", type=Path, default=None)
     build_p.add_argument("--mkfs-erofs", type=Path, default=None)
     build_p.add_argument("--emulator", type=Path, help="Android 17 launcher for offline ART (default: macos-android17)")
     build_p.add_argument("--seven-zip", type=Path, help="7zz executable for GPT and Ext extraction")
-    build_p.add_argument("--repo", type=Path, default=gapps_image.REPO_ROOT)
     build_p.set_defaults(func=cmd_build)
 
     verify_p = sub.add_parser("verify")

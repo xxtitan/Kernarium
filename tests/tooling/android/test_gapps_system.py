@@ -213,6 +213,114 @@ MINIMAL_IDENTITY = (
 )
 
 
+class GappsPreparationTests(unittest.TestCase):
+    """Use the real archive preparer with a local transfer fixture."""
+
+    def setUp(self) -> None:
+        self.work = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="test-gapps-prepare.")))
+        self.tool = ROOT / "android/lineage-24/tools/gapps-system.py"
+        self.cache = self.work / "cache"
+        self.calls = self.work / "requests"
+        self.source = self.work / "payload"
+        self.source.write_bytes(b"archive fixture")
+        self.pin = self.work / "gapps.env"
+        tracked = gapps_image.read_pin(gapps_image.PIN_PATH, ValueError)
+        self.version = "17.0.0-arm64-20000101_010203"
+        self.pin.write_text(
+            gapps_image.PIN_PATH.read_text(encoding="utf-8")
+            .replace(tracked.version, self.version)
+            .replace(tracked.zip_sha256, hashlib.sha256(self.source.read_bytes()).hexdigest())
+            .replace(str(tracked.zip_size), str(self.source.stat().st_size)),
+            encoding="utf-8",
+        )
+        transfer = self.work / "curl"
+        transfer.write_text(
+            """#!/bin/sh
+set -eu
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --output) dest=$2; shift 2 ;;
+        https://*) echo "$1" >> "$REQUESTS"; shift ;;
+        *) shift ;;
+    esac
+done
+cp "$PAYLOAD" "$dest"
+""",
+            encoding="utf-8",
+        )
+        transfer.chmod(0o755)
+        self.env = {
+            "PATH": f"{self.work}{os.pathsep}{os.environ['PATH']}",
+            "PAYLOAD": str(self.source),
+            "REQUESTS": str(self.calls),
+            "UML_DEPENDENCY_CACHE": str(self.cache),
+        }
+
+    def prepare(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+        return run_py(self.tool, "prepare", "--pin", self.pin, *arguments, env=self.env)
+
+    def test_prepare_fetches_the_pinned_version_once_and_reuses_verified_bytes(self) -> None:
+        result = self.prepare()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        archive = Path(result.stdout.strip())
+        self.assertEqual(archive.parent, self.cache / "archives")
+        self.assertEqual(archive.read_bytes(), self.source.read_bytes())
+        self.source.unlink()
+        for flags in ((), ("--no-fetch",)):
+            cached = self.prepare(*flags)
+            self.assertEqual(cached.returncode, 0, cached.stderr)
+            self.assertEqual(cached.stdout, result.stdout)
+        tag = f"MindTheGapps-{self.version}"
+        self.assertEqual(
+            self.calls.read_text().splitlines(),
+            [f"https://github.com/MindTheGapps/17.0.0-arm64/releases/download/{tag}/{tag}.zip"],
+        )
+
+    def test_offline_miss_does_not_create_a_cache_or_contact_upstream(self) -> None:
+        result = self.prepare("--no-fetch")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--no-fetch", result.stderr)
+        self.assertFalse(self.cache.exists())
+        self.assertFalse(self.calls.exists())
+
+    def test_wrong_download_is_never_published(self) -> None:
+        self.source.write_bytes(b"invalid fixture")
+        result = self.prepare()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("hash differs", result.stderr)
+        self.assertFalse(list((self.cache / "archives").iterdir()))
+
+    def test_corrupt_or_linked_cache_is_rejected_without_another_transfer(self) -> None:
+        result = self.prepare()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        archive = Path(result.stdout.strip())
+        for payload, reason in ((b"x", "size"), (b"x" * self.source.stat().st_size, "SHA-256")):
+            archive.write_bytes(payload)
+            self.assertIn(reason, self.prepare().stderr)
+        archive.unlink()
+        archive.symlink_to(self.source)
+        self.assertIn("symlink", self.prepare().stderr)
+        self.assertEqual(len(self.calls.read_text().splitlines()), 1)
+
+    def test_explicit_input_and_offline_build_never_fall_back_to_fetching(self) -> None:
+        tool = self.work / "tool"
+        tool.write_text("#!/bin/sh\necho zstd\n", encoding="utf-8")
+        tool.chmod(0o755)
+        for args, reason in (
+            (("--gapps-inputs", self.work / "missing.zip"), "missing pinned GApps archive"),
+            (("--no-fetch",), "--no-fetch"),
+        ):
+            result = run_py(
+                self.tool, "build", "--pin", self.pin, "--release", self.work, "--output", self.work / "out",
+                "--fsck-erofs", tool, "--mkfs-erofs", tool, "--emulator", tool, "--seven-zip", tool,
+                *args, env=self.env,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(reason, result.stderr)
+        self.assertFalse(self.calls.exists())
+        self.assertFalse(self.cache.exists())
+
+
 class GappsSystemTests(unittest.TestCase):
     def test_art_pass_uses_a_private_offline_boot_and_exact_cache_members(self) -> None:
         cache = gapps_image.ART_CACHE_NAMES

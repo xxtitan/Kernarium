@@ -120,6 +120,9 @@ AOT artifact and for device runtimes when `accepted-aot.env` accepts it for
 archives (or via `-DUML_AOT_ARTIFACT=DIR` for measurement builds).
 `stage-system-image.py` verifies the accepted release manifest, layout and any
 Magisk `root/` files (`verify-magisk-boot.py`) into `.build/andarium-system`.
+Staging uses installed companions offline by default, while `--build-gapps`
+builds the [MindTheGapps companion](../android/lineage-24/README.md#root-files)
+and downloads its pinned archive on a cache miss.
 Developer builds may stage an unsigned proof image (`--release DIR
 --unsigned-proof`, optionally `--aot-artifact DIR`), which runs only on a fresh
 or isolated guest instance (`ANDARIUM_GUEST_INSTANCE`) and is refused by
