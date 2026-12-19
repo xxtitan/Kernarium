@@ -131,14 +131,17 @@ struct LocalizationTests {
         for (on, title) in titles {
             let said = ScreenReaderWords.changeFailure(turningOn: on, reason: reason, in: strings)
             let sentence = text(String.LocalizationValue(title), in: language)
-            // Arabic isolates each sentence from the other and opens the line with the right-to-left mark. Foundation
-            // isolates each argument of the joining string too, so a sentence stands between two pairs of isolates.
-            let joined =
-                language == "ar"
-                ? "\u{200F}\u{2068}\(sentence)\u{2069} \u{2068}\(reason)\u{2069}" : sentence + space + reason
-            let once = said.replacingOccurrences(of: "\u{2068}\u{2068}", with: "\u{2068}")
-                .replacingOccurrences(of: "\u{2069}\u{2069}", with: "\u{2069}")
-            #expect(once == joined, "\(language)")
+            if language == "ar" {
+                // Inside the catalog's isolates Foundation wraps each Arabic argument in
+                // a right-to-left isolate on iOS 26 or a first-strong isolate on iOS 27.
+                let forms = ["\u{2067}", "\u{2068}"].map { isolate in
+                    let parts = [sentence, reason].map { "\u{2068}\(isolate)\($0)\u{2069}\u{2069}" }
+                    return "\u{200F}" + parts.joined(separator: " ")
+                }
+                #expect(forms.contains(said), "\(language)")
+            } else {
+                #expect(said == sentence + space + reason, "\(language)")
+            }
         }
     }
 
