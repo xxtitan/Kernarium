@@ -725,9 +725,14 @@ struct LegacyApkInstallAlertTests {
         try await Task.sleep(for: .milliseconds(500))
         #expect(alert(over: controller)?.title == "Display rotation unavailable")
         model.alert = nil
-        try #require(await eventually { alert(over: controller)?.title == LegacyInstallWords.title }, "the question never presented")
-        let shown = try #require(alert(over: controller))
-        // The alert is on screen before its buttons are built.
+        // As the notice goes, SwiftUI can withdraw the first question and present a new one.
+        let question = await ScreenTree.eventually { () -> UIAlertController? in
+            guard let current = alert(over: controller), current.title == LegacyInstallWords.title,
+                !current.isBeingPresented, !current.isBeingDismissed, current.viewIfLoaded?.window != nil
+            else { return nil }
+            return current
+        }
+        let shown = try #require(question, "the question never presented")
         try #require(await ScreenTree.tap("Cancel", on: shown), "Cancel takes no activation")
         try #require(await eventually { alert(over: controller) == nil && model.busy == nil })
         #expect(driver.installAttempts == [false])
