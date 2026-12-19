@@ -21,7 +21,7 @@ helper that skips the wizard, and reads what Android's own event log and `ps` sa
   within half a second of its time alone;
 - the boot after that, with the 32-bit package installed: the 32-bit zygote runs and the probe still reports;
 - each of these starts from a boot with no 32-bit package and no 32-bit zygote: a 32-bit WebView in the first 32-bit
-  application (the 32-bit relro file exists and is not empty, with no relro error, also when the launch raced the
+  application (the 32-bit relro file is new and nonempty, with no relro error, also when the launch raced the
   package preloader); an install while a 64-bit application cold-starts;
   two 32-bit applications installed back to back; a dual-ABI application installed with `--abi armeabi-v7a`; a
   foreground activity of the first 32-bit application with the USAP pool enabled; and, after a restart of the framework
@@ -38,9 +38,6 @@ usage: run_android_boot_home.py --emulator uml-darwin-android17 [--release DIR] 
 
 from __future__ import annotations
 
-# Standalone runners must not leave source-adjacent bytecode caches.
-__import__("sys").dont_write_bytecode = True
-
 import argparse
 import dataclasses
 import importlib.util
@@ -54,6 +51,8 @@ import tempfile
 import time
 from collections.abc import Callable
 
+# Standalone runners must not leave source-adjacent bytecode caches.
+sys.dont_write_bytecode = True
 HERE = pathlib.Path(__file__).resolve().parent
 REPOSITORY = HERE.parents[2]
 sys.path.insert(0, str(REPOSITORY / "tests" / "integration" / "support"))
@@ -71,7 +70,6 @@ SPEC.loader.exec_module(getdents)
 orient = getdents.orient
 boot_android = orient.boot_android
 probe = getdents.probe
-import oldapp_probe_apk  # noqa: E402
 import webview_probe_apk as webview  # noqa: E402
 
 Failure = getdents.Failure
@@ -319,18 +317,6 @@ def no_secondary_zygote(guest: Guest) -> str:
     return "only zygote64 runs, init holds zygote_secondary stopped, no relro error, no illegal instruction"
 
 
-def probe_launches(guest: Guest, apk: pathlib.Path) -> str:
-    """The first 32-bit package is installed and launches without a restart of Android."""
-    server = guest.shell("pidof system_server").strip()
-    notes = [getdents.install(guest, apk), getdents.run_probe(guest)]
-    if guest.shell("pidof system_server").strip() != server:
-        raise Failure("system_server restarted")
-    if guest.processes() != ["zygote", "zygote64"]:
-        raise Failure(f"the 32-bit zygote is not running after the launch: {guest.processes()}")
-    notes.append("the 32-bit zygote runs, system_server kept its pid")
-    return "; ".join(notes)
-
-
 def boot_with_package(guest: Guest, boot_timeout: int) -> str:
     """A boot with a 32-bit package installed starts the 32-bit zygote, and the probe still launches."""
     boot_android.provision_guest(
@@ -423,9 +409,13 @@ class Apps:
     packages = (probe.PACKAGE, webview.PACKAGE)
 
 
-def install_package(guest: Guest, package: str, apk: pathlib.Path, *flags: str) -> float:
+def install_package(
+    guest: Guest, package: str, apk: pathlib.Path, *flags: str, reinstall: bool = False
+) -> float:
     """Installs a package (an earlier copy goes first: each run signs with a key of its own); the seconds it took."""
-    guest.adb_run("uninstall", package, timeout=60)
+    removed = guest.adb_run("uninstall", package, timeout=60)
+    if reinstall and (removed.returncode or "Success" not in removed.stdout):
+        raise Failure(f"uninstalling {package}: {removed.stdout.strip()[-400:]}")
     start = time.monotonic()
     result = guest.adb_run("install", "-r", *flags, str(apk), timeout=getdents.INSTALL_SECONDS)
     if result.returncode != 0 or "Success" not in result.stdout:
@@ -532,8 +522,7 @@ def cold_launch(guest: Guest, launch: Callable[[], str]) -> str:
 
 
 def reinstall_cycle(guest: Guest, apps: Apps) -> str:
-    guest.adb_run("uninstall", probe.PACKAGE, timeout=60)
-    install_package(guest, probe.PACKAGE, apps.getdents_apk)
+    install_package(guest, probe.PACKAGE, apps.getdents_apk, reinstall=True)
     return cold_launch(guest, lambda: getdents.run_probe(guest))
 
 
@@ -560,16 +549,15 @@ def install_during_64bit_cold_start(guest: Guest, apps: Apps) -> str:
         text=True,
     )
     started = time.monotonic()
-    time.sleep(0.3)
-    install_seconds = install_package(guest, probe.PACKAGE, apps.getdents_apk)
-    note = getdents.run_probe(guest)
     try:
+        time.sleep(0.3)
+        install_seconds = install_package(guest, probe.PACKAGE, apps.getdents_apk)
+        note = getdents.run_probe(guest)
         output, _ = process.communicate(timeout=COLD_START_LIMIT_SECONDS + 60)
-    except subprocess.TimeoutExpired:
+    except BaseException:
         process.kill()
-        raise Failure(
-            "a 64-bit cold start did not finish while a 32-bit package was installed and launched"
-        )
+        process.communicate(timeout=10)
+        raise
     concurrent = time.monotonic() - started
     if "Status: ok" not in output and "Complete" not in output:
         raise Failure(f"the concurrent 64-bit cold start said: {output.strip()[-200:]}")
@@ -677,36 +665,33 @@ def usap_foreground_launch(guest: Guest, apps: Apps) -> str:
         guest.adb_run("shell", f"am force-stop {probe.PACKAGE}", timeout=30)
 
 
-def relro_file_size(guest: Guest) -> int | None:
-    """The size of the 32-bit WebView relro file, or None while it does not exist. The shell user cannot list the
-    directory, so the file is stat'ed by name; any other failure (a permission error, no adb) is a Failure, not "absent"."""
-    reply = guest.adb_run("shell", f"stat -c %s {RELRO_FILE_32}", timeout=30)
+def relro_file(guest: Guest) -> tuple[int, int, int] | None:
+    """The size, inode and modification time by name. The shell cannot list the directory."""
+    reply = guest.adb_run("shell", f"stat -c '%s %i %Y' {RELRO_FILE_32}", timeout=30)
     text = reply.stdout.strip()
-    if reply.returncode == 0 and text.isdigit():
-        return int(text)
-    if "No such file" in text:
+    if reply.returncode == 0:
+        size, inode, modified = map(int, text.split())
+        return size, inode, modified
+    if "No such file or directory" in text:
         return None
     raise Failure(f"could not stat {RELRO_FILE_32}: exit {reply.returncode}: {text[:200]}")
 
 
-def late_relro_ran(guest: Guest) -> str:
-    """The late start made the 32-bit WebView relro file, also when the launch that started the zygote got there before
-    the package preloader: the file exists and is not empty (polled, as its process runs after the start), and the log
-    has no relro error."""
+def launch_with_relro(guest: Guest, install: Callable[[], float], launch: Callable[[], str]) -> str:
+    """The 32-bit relro may survive a reboot. Only a file made by this launch counts."""
+    previous = relro_file(guest)
+    note = late_launch(guest, install, launch)
     deadline = time.monotonic() + RELRO_FILE_SECONDS
-    size = relro_file_size(guest)
-    while not size and time.monotonic() < deadline:
+    while True:
+        current = relro_file(guest)
+        if current and current[0] > 0 and current != previous:
+            break
+        if time.monotonic() >= deadline:
+            raise Failure(
+                f"no new 32-bit WebView relro file ({RELRO_FILE_32}) {RELRO_FILE_SECONDS} s after the late start"
+            )
         time.sleep(3)
-        size = relro_file_size(guest)
-    if not size:
-        raise Failure(
-            f"no 32-bit WebView relro file ({RELRO_FILE_32}) {RELRO_FILE_SECONDS} s after the late start of the "
-            "32-bit zygote"
-        )
-    errors = [line.strip() for line in guest.log_text().splitlines() if RELRO_ERRORS.search(line)]
-    if errors:
-        raise Failure(f"WebView relro errors after the late start: {errors[:3]}")
-    return f"the late start made the 32-bit WebView relro file ({size} bytes), with no relro error"
+    return f"{note}; new 32-bit WebView relro file ({current[0]} bytes); {no_log_problems(guest)}"
 
 
 def two_apps_back_to_back(guest: Guest, apps: Apps) -> str:
@@ -838,16 +823,12 @@ def run(options: argparse.Namespace, adb: str, private: pathlib.Path, report: Re
             lambda: no_secondary_zygote(guest),
         )
         report.run(
-            "a 32-bit application installed after that boot launches at once, with no restart of Android",
-            lambda: late_launch(
+            "the first 32-bit application launches without a restart and creates a fresh relro file",
+            lambda: launch_with_relro(
                 guest,
                 lambda: install_package(guest, probe.PACKAGE, apps.getdents_apk),
                 lambda: getdents.run_probe(guest),
             ),
-        )
-        report.run(
-            "the late start made the 32-bit WebView relro file, though the launch got there first",
-            lambda: late_relro_ran(guest),
         )
         report.run(
             "its second cold launch works",
@@ -876,16 +857,12 @@ def run(options: argparse.Namespace, adb: str, private: pathlib.Path, report: Re
             lambda: reset_without_secondary(guest, timeout),
         )
         report.run(
-            "a 32-bit WebView in the first 32-bit application launches at once",
-            lambda: late_launch(
+            "a 32-bit WebView in the first 32-bit application launches and creates a fresh relro file",
+            lambda: launch_with_relro(
                 guest,
                 lambda: install_package(guest, webview.PACKAGE, apps.webview_apk),
                 lambda: run_webview_probe(guest),
             ),
-        )
-        report.run(
-            "the 32-bit WebView launch that raced the preloader ends with the relro file present",
-            lambda: late_relro_ran(guest),
         )
         report.run(
             "a launch five seconds after the install takes under two seconds",

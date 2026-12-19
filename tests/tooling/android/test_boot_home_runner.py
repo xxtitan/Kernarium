@@ -10,8 +10,6 @@ single way at a time.
 
 from __future__ import annotations
 
-__import__("sys").dont_write_bytecode = True
-
 import importlib.util
 import subprocess
 import sys
@@ -19,6 +17,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+sys.dont_write_bytecode = True
 TESTS = Path(__file__).resolve().parents[2]
 SCRIPT = TESTS / "integration/android/run_android_boot_home.py"
 SPEC = importlib.util.spec_from_file_location("run_android_boot_home", SCRIPT)
@@ -58,8 +57,8 @@ class FakeGuest:
         self.boots = ["boot-1"]
         self.system_servers = ["604"]
         self.sent: list[tuple[str, ...]] = []
-        #: The replies of `stat` on the 32-bit relro file, one per call; the last one repeats.
-        self.stat_replies = [done("2961408\n")]
+        #: One response per adb command. The last one repeats while polling.
+        self.adb_replies = [done("2961408 12 101\n")]
 
     def boot_id(self) -> str:
         return self.boots[0]
@@ -86,7 +85,7 @@ class FakeGuest:
 
     def adb_run(self, *arguments: str, timeout: float = 0) -> subprocess.CompletedProcess:
         self.sent.append(arguments)
-        return self.stat_replies.pop(0) if len(self.stat_replies) > 1 else self.stat_replies[0]
+        return self.adb_replies.pop(0) if len(self.adb_replies) > 1 else self.adb_replies[0]
 
 
 class ReadingTests(unittest.TestCase):
@@ -184,6 +183,27 @@ class LateInstallTests(unittest.TestCase):
         with self.assertRaisesRegex(runner.Failure, "32-bit zygote is not running"):
             self.run_late(self.good_guest(), spawn_secondary=False)
 
+    def test_a_first_install_cannot_pass_as_a_reinstall(self) -> None:
+        guest = self.good_guest()
+        apps = runner.Apps(Path("a.apk"), Path("d.apk"), Path("w.apk"))
+        guest.adb_replies = [done("Failure [not installed]", 1), done("Success")]
+        with (
+            mock.patch.object(runner.getdents, "run_probe", return_value="pointer_bytes=4"),
+            self.assertRaisesRegex(runner.Failure, "uninstalling"),
+        ):
+            runner.reinstall_cycle(guest, apps)
+        self.assertEqual(guest.sent, [("uninstall", runner.probe.PACKAGE)])
+
+    def test_a_reinstall_removes_the_previous_package_once(self) -> None:
+        guest = self.good_guest()
+        apps = runner.Apps(Path("a.apk"), Path("d.apk"), Path("w.apk"))
+        guest.adb_replies = [done("Success")]
+        with mock.patch.object(runner.getdents, "run_probe", return_value="pointer_bytes=4"):
+            self.assertIn("pointer_bytes=4", runner.reinstall_cycle(guest, apps))
+        self.assertEqual(
+            guest.sent, [("uninstall", runner.probe.PACKAGE), ("install", "-r", "a.apk")]
+        )
+
 
 BOOT_LOG = "   16.100   604   604 I SystemServiceManager: Starting phase 1000\n"
 BOOT_EVENTS = (
@@ -246,6 +266,21 @@ class SecondaryStateTests(unittest.TestCase):
 
 
 class LateStartTimingTests(unittest.TestCase):
+    def test_an_install_failure_reaps_the_concurrent_adb_command(self) -> None:
+        guest = FakeGuest()
+        guest.adb, guest.serial = "adb", "test-guest"
+        apps = runner.Apps(Path("a.apk"), Path("d.apk"), Path("w.apk"))
+        guest.adb_replies = [done("Status: ok")]
+        with (
+            mock.patch.object(runner.subprocess, "Popen") as start,
+            mock.patch.object(runner.time, "sleep"),
+            mock.patch.object(runner, "install_package", side_effect=runner.Failure("rejected")),
+            self.assertRaisesRegex(runner.Failure, "rejected"),
+        ):
+            runner.install_during_64bit_cold_start(guest, apps)
+        start.return_value.kill.assert_called_once()
+        start.return_value.communicate.assert_called_once_with(timeout=10)
+
     def test_a_settled_launch_over_its_limit_fails_and_one_under_it_passes(self) -> None:
         guest = FakeGuest()
 
@@ -332,41 +367,56 @@ class LateRelroTests(unittest.TestCase):
 
     def run_relro(self, replies: list[subprocess.CompletedProcess], log: str = "") -> str:
         guest = FakeGuest(log=log)
-        guest.stat_replies = replies
-        with mock.patch.object(runner.time, "sleep"):
-            return runner.late_relro_ran(guest)
+        guest.adb_replies = replies
 
-    def test_a_relro_file_with_no_error_passes(self) -> None:
-        self.assertIn("2961408 bytes", self.run_relro([done("2961408\n")]))
+        def launch() -> str:
+            guest._zygotes = ["zygote", "zygote64"]
+            return "pointer_bytes=4"
 
-    def test_the_file_is_stat_ed_by_name_and_not_counted_from_the_log(self) -> None:
-        guest = FakeGuest(
-            log="I ActivityManager: Start proc 866:WebViewLoader-armeabi-v7a/1037 for service"
-        )
-        guest.stat_replies = [done(self.ABSENT, 1)]
         with (
             mock.patch.object(runner.time, "sleep"),
-            mock.patch.object(runner.time, "monotonic", side_effect=[0.0, 1.0, 100.0]),
-            self.assertRaisesRegex(runner.Failure, "no 32-bit WebView relro file"),
+            mock.patch.object(runner.time, "monotonic", side_effect=[0, 1, 2, 3, 4, 100]),
         ):
-            runner.late_relro_ran(guest)
-        self.assertEqual(guest.sent[0], ("shell", f"stat -c %s {runner.RELRO_FILE_32}"))
+            return runner.launch_with_relro(guest, lambda: 0.1, launch)
+
+    def test_a_relro_file_with_no_error_passes(self) -> None:
+        result = self.run_relro([done(self.ABSENT, 1), done("2961408 15 101\n")])
+        self.assertIn("2961408 bytes", result)
+        self.assertIn("pointer_bytes=4", result)
+
+    def test_an_old_relro_file_must_change_after_the_launch(self) -> None:
+        old = done("2961408 14 100\n")
+        with self.assertRaisesRegex(runner.Failure, "no new 32-bit WebView relro file"):
+            self.run_relro([old])
+        for updated in ("2961408 15 100", "2961408 14 101"):
+            with self.subTest(updated=updated):
+                self.assertIn("2961408 bytes", self.run_relro([old, old, done(updated)]))
+
+    def test_a_rejected_install_never_credits_a_leftover_file(self) -> None:
+        guest = FakeGuest()
+        install = mock.Mock(side_effect=runner.Failure("install rejected"))
+        launch = mock.Mock()
+        with self.assertRaisesRegex(runner.Failure, "install rejected"):
+            runner.launch_with_relro(guest, install, launch)
+        launch.assert_not_called()
+        self.assertEqual(guest.sent, [("shell", f"stat -c '%s %i %Y' {runner.RELRO_FILE_32}")])
+
+    def test_the_file_is_stat_ed_by_name_and_not_counted_from_the_log(self) -> None:
+        with self.assertRaisesRegex(runner.Failure, "no new 32-bit WebView relro file"):
+            self.run_relro(
+                [done(self.ABSENT, 1)],
+                log="I ActivityManager: Start proc 866:WebViewLoader-armeabi-v7a/1037 for service",
+            )
 
     def test_a_file_that_appears_while_polling_passes(self) -> None:
         self.assertIn(
             "1024 bytes",
-            self.run_relro([done(self.ABSENT, 1), done(self.ABSENT, 1), done("1024\n")]),
+            self.run_relro([done(self.ABSENT, 1), done(self.ABSENT, 1), done("1024 13 101\n")]),
         )
 
     def test_an_empty_file_does_not_count(self) -> None:
-        guest = FakeGuest()
-        guest.stat_replies = [done("0\n")]
-        with (
-            mock.patch.object(runner.time, "sleep"),
-            mock.patch.object(runner.time, "monotonic", side_effect=[0.0, 1.0, 100.0]),
-            self.assertRaisesRegex(runner.Failure, "no 32-bit WebView relro file"),
-        ):
-            runner.late_relro_ran(guest)
+        with self.assertRaisesRegex(runner.Failure, "no new 32-bit WebView relro file"):
+            self.run_relro([done(self.ABSENT, 1), done("0 14 102\n")])
 
     def test_a_stat_that_failed_for_another_reason_is_not_an_absent_file(self) -> None:
         with self.assertRaisesRegex(runner.Failure, "could not stat"):
@@ -382,10 +432,9 @@ class LateRelroTests(unittest.TestCase):
             self.run_relro([done("error: no devices/emulators found\n", 1)])
 
     def test_a_relro_error_fails_even_with_the_file(self) -> None:
-        with self.assertRaisesRegex(runner.Failure, "relro errors after the late start"):
-            self.run_relro(
-                [done("2961408\n")], log="Start proc WebViewLoader-armeabi-v7a\n" + RELRO_FAILED
-            )
+        for error in (RELRO_FAILED, "Illegal instruction"):
+            with self.subTest(error=error), self.assertRaisesRegex(runner.Failure, "lines:"):
+                self.run_relro([done(self.ABSENT, 1), done("2961408 12 100\n")], log=error)
 
 
 class FrameworkRestartTests(unittest.TestCase):
