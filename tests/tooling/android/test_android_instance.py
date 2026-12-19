@@ -263,6 +263,19 @@ class InstanceFiles(unittest.TestCase):
             with self.assertRaises(android_instance.InstanceError):
                 android_instance.read_state(instance)
 
+    def test_a_state_write_never_truncates_a_linked_disk(self) -> None:
+        for link in (Path.symlink_to, Path.hardlink_to):
+            with self.subTest(link=link.__name__), tempfile.TemporaryDirectory() as temporary:
+                instance = Path(temporary)
+                self.apply(instance, release())
+                data = instance / "data.img"
+                data.write_bytes(b"guest data")
+                link(instance / "instance.json.tmp", data)
+                _, state = self.apply(instance, release())
+                self.assertEqual(data.read_bytes(), b"guest data")
+                self.assertEqual(android_instance.read_state(instance), state)
+                self.assertFalse((instance / "instance.json").samefile(data))
+
     def test_a_pending_update_can_only_name_its_own_snapshot(self) -> None:
         with tempfile.TemporaryDirectory(prefix="android-instance-") as temporary:
             instance = Path(temporary) / "instance"

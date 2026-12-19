@@ -301,7 +301,9 @@ def write_state(instance: Path, state: State) -> None:
     instance.mkdir(parents=True, exist_ok=True)
     temporary = instance / (STATE_FILE + ".tmp")
     payload = json.dumps(state.to_json(), indent=2, sort_keys=True) + "\n"
-    with temporary.open("w", encoding="utf-8") as handle:
+    # Never truncate a leftover file that may also be the guest's disk.
+    temporary.unlink(missing_ok=True)
+    with temporary.open("x", encoding="utf-8") as handle:
         handle.write(payload)
         handle.flush()
         os.fsync(handle.fileno())
