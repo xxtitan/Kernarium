@@ -117,8 +117,13 @@ final class HeatLimitUITests: XCTestCase {
         let full = choice("Full frame rate", in: app)
         XCTAssertTrue(limit.waitForExistence(timeout: 10), "the menu has no Limit frame rate: \(app.debugDescription)")
         XCTAssertTrue(full.exists, "the menu has no Full frame rate")
-        XCTAssertTrue(limit.label.contains("Lets this device cool down"), "the choice says \(limit.label)")
-        XCTAssertTrue(full.label.contains("Hotter, and the battery drains faster"), "the choice says \(full.label)")
+        XCTAssertTrue(limit.isSelected)
+        XCTAssertFalse(full.isSelected)
+        // From iOS 27 UIKit includes the visible subtitle in the menu button's label.
+        if #available(iOS 27.0, *) {
+            XCTAssertTrue(limit.label.contains("Lets this device cool down"), "the choice says \(limit.label)")
+            XCTAssertTrue(full.label.contains("Hotter, and the battery drains faster"), "the choice says \(full.label)")
+        }
         full.tap()
 
         // Hot, limit off: Android is told nothing at once, and the footnote warns.

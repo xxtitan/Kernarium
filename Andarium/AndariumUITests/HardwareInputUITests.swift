@@ -159,11 +159,15 @@ final class HardwareInputUITests: XCTestCase {
 
     /// The probe's text field in the open Settings. An iPhone opens Settings
     /// at its medium detent, whose rows end above the field, and the list
-    /// makes no row it does not show, so the sheet is drawn up until the
-    /// field is there.
+    /// makes no row it does not show. Leave a line below the field: UIKit
+    /// reports it hittable even when its centre is under the Home indicator.
     private func probeField() -> XCUIElement {
         let field = app.textFields["inputProbeField"]
-        for _ in 0..<3 where !field.waitForExistence(timeout: 5) {
+        for _ in 0..<3 {
+            if field.waitForExistence(timeout: 5), field.isHittable {
+                let frame = field.frame
+                if frame.maxY + frame.height < app.frame.maxY { break }
+            }
             app.collectionViews.firstMatch.swipeUp()
         }
         return field
